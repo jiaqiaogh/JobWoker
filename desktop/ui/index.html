@@ -6,7 +6,7 @@
   <title>JOBWOKER</title>
   <style>
     :root{font-family:"Segoe UI","Microsoft YaHei",sans-serif;color:#f5f4ff;background:#10111b;font-synthesis:none}
-    *{box-sizing:border-box}body{margin:0;padding:25px 29px;background:linear-gradient(130deg,#10111c,#171429);min-height:100vh}
+    *{box-sizing:border-box}body{margin:0;padding:25px 29px;background:linear-gradient(130deg,#10111c,#171429);min-height:0}
     .header{display:flex;align-items:center;gap:15px}.logo{width:52px;height:52px;background:#7349df;border-radius:14px;display:grid;place-items:center;font-size:21px;font-weight:800;box-shadow:0 5px 20px #7349df44}
     h1{font-size:23px;margin:0 0 3px;font-weight:750}.subtitle{color:#a7a4b9;font-size:12px}
     .divider{height:1px;background:#322e43;margin:22px 0}.columns{display:grid;grid-template-columns:1fr 1fr;gap:20px}
@@ -22,9 +22,9 @@
     .qr-placeholder .square{height:63px;width:63px;border:4px solid #bbb6d0;border-radius:7px;position:relative}
     .square:after{content:"";position:absolute;left:18px;top:18px;width:20px;height:20px;background:#bbb6d0}
     .hint{font-size:12px;color:#aaa4c6;text-align:center;margin-top:16px;line-height:1.55}
-    .url{text-align:center;font-size:11px;margin-top:9px;word-break:break-all;color:#d6cffb;max-height:42px;overflow:auto}
+    .url{text-align:center;font-size:11px;margin-top:9px;word-break:break-all;color:#d6cffb;overflow-wrap:anywhere}
     .footer{display:flex;justify-content:space-between;align-items:center;color:#88859c;font-size:11px;margin-top:15px}
-    .footer a{color:#b8a5fd;text-decoration:none}#message{max-height:34px;overflow:auto;line-height:1.5}
+    .footer a{color:#b8a5fd;text-decoration:none}#message{min-width:0;overflow-wrap:anywhere;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.footer a{flex-shrink:0}.status{overflow-wrap:anywhere}
   </style>
 </head>
 <body>
@@ -61,6 +61,13 @@
     const el=id=>document.getElementById(id);
     const set=(id,s)=>{el(id).textContent=s};
     let available=null, busy=false, serverBusy=false;
+    let lastHeight=0, fitTimer;
+    const fit=()=>{clearTimeout(fitTimer);fitTimer=setTimeout(()=>{
+      const height=Math.ceil(document.body.getBoundingClientRect().height)+2;
+      if(height!==lastHeight){lastHeight=height;invoke('fit_window',{height}).catch(console.error);}
+    },80);};
+    new ResizeObserver(fit).observe(document.body);
+    document.fonts.ready.then(fit);fit();
     const formatError=e=>typeof e==='string'?e:String(e);
     function status(id,text,error=false){set(id,text);el(id).className='status '+(error?'bad':'');}
     function setBusy(value){busy=value;el('check').disabled=value;el('check').textContent=value?'正在更新…':'检查更新';}
@@ -94,7 +101,7 @@
       if(p.state==='ready'&&p.svg&&p.url){
         el('qr').innerHTML=p.svg;set('url',p.url);
       }
-      if(p.state==='stopped'||p.state==='error'){
+      if(p.state==='stopped'||p.state==='error'||p.state==='running'){
         el('qr').innerHTML='<div class="qr-placeholder"><div class="square"></div>等待开发服务</div>';set('url','');
       }
     }), listen('server-log',event=>{set('message',String(event.payload||''));}), listen('update-progress',event=>{

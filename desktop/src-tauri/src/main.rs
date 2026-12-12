@@ -5,7 +5,6 @@ mod node_runtime;
 
 use qrcode::{render::svg, QrCode};
 use reqwest::blocking::{Client, ClientBuilder};
-use reqwest::header::LOCATION;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -223,51 +222,54 @@ fn stop_child(state: &Launcher) {
     }
 }
 
-fn capture_output<R: Read + Send + 'static>(stream: R, output: Arc<Mutex<Option<String>>>, app: AppHandle) {
+fn capture_output<R: Read + Send + 'static>(stream: R, log: Arc<Mutex<fs::File>>, app: AppHandle) {
     thread::spawn(move || {
         for line in BufReader::new(stream).lines().map_while(Result::ok) {
+            if let Ok(mut file) = log.lock() { let _ = writeln!(file, "{line}"); }
             let _ = app.emit("server-log", &line);
-            if let Some(pos) = line.find("findwork://").or_else(|| line.find("exp+")) {
-                if let Some(candidate) = line[pos..].split_whitespace().next() {
-                    let clean = candidate.trim_end_matches(['\u{1b}', ')', ']', '.']);
-                    if clean.contains("expo-development-client/") &&
-                       clean.len() < 2048 && !clean.contains("localhost") {
-                        if let Ok(mut saved) = output.lock() { *saved = Some(clean.to_owned()); }
-                    }
-                }
-            }
         }
     });
 }
 
-fn discover_qr(http: &Client, logs: &Arc<Mutex<Option<String>>>) -> Option<String> {
-    let base = format!("http://127.0.0.1:{PORT}");
-    for platform in ["ios", "android"] {
-        let endpoint = format!("{base}/_expo/open?platform={platform}&runtime=custom");
-        if let Ok(reply) = http.get(endpoint).send() {
-            if let Ok(value) = reply.json::<Value>() {
-                if let Some(link) = value["url"].as_str() {
-                    if (link.starts_with("exp+") || link.starts_with("findwork://")) && !link.contains("localhost") {
-                        return Some(link.to_owned());
-                    }
-                }
-            }
-        }
+fn metro_ready(http: &Client) -> bool {
+    http.get(format!("http://127.0.0.1:{PORT}/status")).send()
+        .and_then(|r| r.error_for_status()).and_then(|r| r.text())
+        .is_ok_and(|s| s.trim() == "packager-status:running")
+}
+
+fn discover_qr(runtime: &node_runtime::Runtime, project: &Path) -> Result<String, String> {
+    // Resolve the installed SDK 54 CLI, not a separately installed or newer CLI.
+    let script = r#"const path = require('path');
+const root = path.dirname(require.resolve('expo/package.json'));
+const cli = path.dirname(require.resolve('@expo/cli/package.json', {paths:[root]}));
+const {UrlCreator} = require(path.join(cli,'build/src/start/server/UrlCreator.js'));
+const {expo} = require(path.join(process.cwd(),'app.json'));
+const url = new UrlCreator({hostType:'lan',scheme:expo.scheme},{port:8081}).constructDevClientUrl();
+if (!url) throw new Error('Expo did not resolve a development URL');
+console.log(url);"#;
+    let output = runtime.node_command().args(["-e", script]).current_dir(project)
+        .output().map_err(|e| e.to_string())?;
+    if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()); }
+    let url = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let parsed = reqwest::Url::parse(&url).map_err(|e| e.to_string())?;
+    let manifest = parsed.query_pairs().find(|(k,_)| k == "url")
+        .ok_or("Expo URI missing manifest URL")?.1;
+    let manifest = reqwest::Url::parse(&manifest).map_err(|e| e.to_string())?;
+    if manifest.host_str().is_none_or(|h| h == "localhost" || h == "127.0.0.1" || h == "::1") {
+        return Err("Expo 返回了本机回环地址，手机无法访问".into());
     }
-    let legacy_http = ClientBuilder::new().timeout(Duration::from_secs(2))
-        .redirect(reqwest::redirect::Policy::none()).build().ok()?;
-    for platform in ["ios", "android"] {
-        let url = format!("{base}/_expo/link?platform={platform}&runtime=custom");
-        if let Ok(reply) = legacy_http.get(url).send() {
-            if let Some(link) = reply.headers().get(LOCATION)
-                .and_then(|x| x.to_str().ok()) {
-                if (link.starts_with("exp+") || link.starts_with("findwork://")) && !link.contains("localhost") {
-                    return Some(link.to_string());
-                }
-            }
-        }
-    }
-    logs.lock().ok().and_then(|l| l.clone())
+    Ok(url)
+}
+
+#[tauri::command]
+fn fit_window(window: tauri::WebviewWindow, height: f64) -> Result<(), String> {
+    if !height.is_finite() { return Err("Invalid height".into()); }
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let width = window.inner_size().map_err(|e| e.to_string())?.width as f64 / scale;
+    let max_height = window.current_monitor().map_err(|e| e.to_string())?
+        .map(|m| m.size().height as f64 / scale - 100.0).unwrap_or(900.0).max(300.0);
+    window.set_size(tauri::LogicalSize::new(width, height.max(300.0).min(max_height)))
+        .map_err(|e| e.to_string())
 }
 
 fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool) {
@@ -292,6 +294,8 @@ fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool) {
         let project = prepare_project(&app, &http, &runtime)?;
         notify(&app, "starting", "正在启动 Expo SDK 54 开发服务…", None);
 
+        let log_path = app_directory()?.join("expo.log");
+        let logs = Arc::new(Mutex::new(fs::File::create(&log_path).map_err(|e| e.to_string())?));
         let mut child = runtime.node_command();
         child.arg("node_modules/expo/bin/cli")
             .args(["start", "--dev-client", "--host", "lan", "--port", "8081"])
@@ -300,7 +304,6 @@ fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool) {
             .stdout(Stdio::piped()).stderr(Stdio::piped())
             .creation_flags(0x08000000);
         let mut child = child.spawn().map_err(|e| format!("Expo 启动失败：{e}"))?;
-        let logs = Arc::new(Mutex::new(None));
         if let Some(stdout) = child.stdout.take() {
             capture_output(stdout, logs.clone(), app.clone());
         }
@@ -311,7 +314,7 @@ fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool) {
             let mut holder = state.child.lock().map_err(|e| e.to_string())?;
             *holder = Some(child);
         }
-        let qr_http = ClientBuilder::new().timeout(Duration::from_secs(2)).build().map_err(|e| e.to_string())?;
+        let qr_http = ClientBuilder::new().no_proxy().timeout(Duration::from_secs(2)).build().map_err(|e| e.to_string())?;
         let deadline = Instant::now() + Duration::from_secs(90);
         while Instant::now() < deadline {
             {
@@ -325,13 +328,16 @@ fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool) {
                     return Err("开发服务已停止".into());
                 }
             }
-            if let Some(url) = discover_qr(&qr_http, &logs) {
-                notify(&app, "ready", "● Expo 开发服务正在运行，可以手机扫码", Some(url));
+            if metro_ready(&qr_http) {
+                match discover_qr(&runtime, &project) {
+                    Ok(url) => notify(&app, "ready", "● Expo 开发服务正在运行，可以手机扫码", Some(url)),
+                    Err(e) => notify(&app, "running", &format!("Metro 已运行，但链接获取失败：{e}；日志：{}", log_path.display()), None),
+                }
                 return Ok(());
             }
             thread::sleep(Duration::from_secs(1));
         }
-        Err("Expo 启动后未能获取真实开发链接；请检查 LAN 网络、Windows 防火墙或 Expo 日志".into())
+        Err(format!("Metro 启动超时；日志：{}", log_path.display()))
     })();
     if let Err(message) = result {
         notify(&app, "error", &message, None);
@@ -493,7 +499,7 @@ fn main() {
     tauri::Builder::default()
         .manage(Arc::new(Launcher::default()))
         .invoke_handler(tauri::generate_handler![
-            get_version, start_server, restart_server, check_update, install_update, open_repository
+            get_version, start_server, restart_server, check_update, install_update, open_repository, fit_window
         ])
         .run(tauri::generate_context!())
         .expect("JobWoker Windows launcher startup failed");
