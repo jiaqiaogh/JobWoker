@@ -7,6 +7,16 @@
 
 ---
 
+## v0.1.11 — 2026-12-12
+
+- 用户授权 SDK 54 → 57 迁移；对照 55、56、57 官方依赖表，最终依赖使用 SDK 57 官方推荐版本。
+- Router 按官方 55→56 迁移规范调整主题及 Tab 类型/组件导入；地图聚合及业务逻辑不变。
+- 移除已过时的架构配置，桌面 SDK 标识及官方 Expo Go URL 调用同步。
+- CI 增加 SDK 依赖检查及 iOS bundle 导出，失败阻止发布；锁文件仍由既有 npm 解析流程生成，仓库内仅同步版本元数据。
+- 基准：fa5b59eefa8e6d0d7e125a25711e2d3beb02fa0f；中间 SDK 未实际运行，最终安装、bundle、Windows 编译及真机测试待验证。
+
+---
+
 ## v0.1.10 — 2026-12-12
 
 - Expo Go 仅传 --offline，不再同时传 --host lan；专用开发版继续使用 --host lan。SDK 54 resolveHostType 明确禁止组合，offline 自动选择 LAN。

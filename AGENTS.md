@@ -1,6 +1,6 @@
 # JobWoker 开发强制规范（唯一入口）
 
-每次开始任何修改前，必须先读取本文件、CHANGELOG.md、package.json、app.json，以及本次涉及的现有模块和对应规范。Expo 相关修改必须读取当前 SDK 54 的版本文档：https://docs.expo.dev/versions/v54.0.0/ 。不得借用其他项目的分支、版本或模块规则。
+每次开始任何修改前，必须先读取本文件、CHANGELOG.md、package.json、app.json，以及本次涉及的现有模块和对应规范。Expo 相关修改必须读取当前 SDK 57 的版本文档：https://docs.expo.dev/versions/v57.0.0/ 。不得借用其他项目的分支、版本或模块规则。
 
 ## 1. 范围与模块
 - 仅修改用户本次明确授权的文件、函数和行为；未授权内容一律不动，包括 UI、样式、依赖、其他业务逻辑。

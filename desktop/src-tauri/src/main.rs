@@ -259,14 +259,14 @@ fn verify_ios_manifest(http: &Client, url: &str) -> Result<(), String> {
 }
 
 fn discover_qr(runtime: &node_runtime::Runtime, project: &Path, dev_client: bool) -> Result<String, String> {
-    // Resolve the installed SDK 54 CLI, not a separately installed or newer CLI.
+    // Resolve the installed SDK 57 CLI, not a separately installed or newer CLI.
     let script = r#"const path = require('path');
 const root = path.dirname(require.resolve('expo/package.json'));
 const cli = path.dirname(require.resolve('@expo/cli/package.json', {paths:[root]}));
 const {UrlCreator} = require(path.join(cli,'build/src/start/server/UrlCreator.js'));
 const {expo} = require(path.join(process.cwd(),'app.json'));
 const creator = new UrlCreator({hostType:'lan',scheme:expo.scheme},{port:8081});
-const url = process.argv[1] === 'dev' ? creator.constructDevClientUrl() : creator.constructUrl({scheme:'exp'});
+const url = process.argv[1] === 'dev' ? creator.constructDevClientUrl() : creator.constructExpoGoUrl();
 if (!url) throw new Error('Expo did not resolve a development URL');
 console.log(url);"#;
     let output = runtime.node_command().args(["-e", script, if dev_client { "dev" } else { "go" }]).current_dir(project)
@@ -319,7 +319,7 @@ fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool, dev_client
         let runtime = node_runtime::ensure(&app)?;
         let http = client()?;
         let project = prepare_project(&app, &http, &runtime)?;
-        notify(&app, "starting", "正在启动 Expo SDK 54 开发服务…", None);
+        notify(&app, "starting", "正在启动 Expo SDK 57 开发服务…", None);
 
         let log_path = app_directory()?.join("expo.log");
         let logs = Arc::new(Mutex::new(fs::File::create(&log_path).map_err(|e| e.to_string())?));

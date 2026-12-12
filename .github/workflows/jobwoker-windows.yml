@@ -35,6 +35,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "npm lock resolution failed" }
           npm ci --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+      - name: Verify SDK compatibility and iOS bundle
+        shell: pwsh
+        env:
+          CI: '1'
+        run: |
+          npx expo install --check
+          if ($LASTEXITCODE -ne 0) { throw "Expo dependency compatibility check failed" }
+          npx expo export --platform ios --output-dir ios-validation
+          if ($LASTEXITCODE -ne 0) { throw "iOS bundle validation failed" }
       - name: Upload resolved dependency lock
         uses: actions/upload-artifact@v4
         with:
