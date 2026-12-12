@@ -1,0 +1,60 @@
+name: JobWoker Windows Portable
+on:
+  push:
+    branches: [SourceCode]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - name: Verify synchronized versions
+        shell: pwsh
+        run: |
+          $app = (Get-Content app.json -Raw | ConvertFrom-Json).expo.version
+          $package = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $config = (Get-Content desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($app -ne $package -or $app -ne $config) { throw "Version mismatch: $app / $package / $config" }
+      - name: Build portable EXE
+        shell: pwsh
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --manifest-path desktop/src-tauri/Cargo.toml --release
+      - name: Package and calculate SHA256
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          New-Item -ItemType Directory -Force portable | Out-Null
+          Copy-Item "desktop/src-tauri/target/release/JobWoker.exe" "portable/JobWoker_${version}_x64.exe"
+          $hash = (Get-FileHash "portable/JobWoker_${version}_x64.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  JobWoker_${version}_x64.exe" | Out-File -Encoding ascii portable/SHA256SUMS.txt
+      - name: Upload Actions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: JobWoker-Windows-x64
+          path: portable/*
+          retention-days: 14
+      - name: Create release and publish EXE
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tag = "v$version"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --target "${{ github.sha }}" --title $tag --notes "JobWoker Windows x64 portable launcher. Node.js LTS required for local Expo development server."
+            if ($LASTEXITCODE -ne 0) { throw "Release create failed" }
+          }
+          $assets = @(Get-ChildItem portable -File | ForEach-Object { $_.FullName })
+          gh release upload $tag $assets --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Release upload failed" }

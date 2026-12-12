@@ -7,6 +7,26 @@
 
 ---
 
+## v0.1.2 — 2026-12-12
+
+**授权范围：** Windows x64 手机开发测试启动器、Expo 真二维码、GitHub Actions 编译和单文件便携更新；原有手机端业务代码不改。
+
+- `desktop/src-tauri/src/main.rs`：新增 GitHub SourceCode 同步、Node/npm 检查、复用本项目 Expo CLI、启动/重启 Metro、读取 Expo 实际 URI 并生成二维码、检查 GitHub Releases 和 SHA256 验证。
+- `desktop/src-tauri/src/portable.rs`：参照 Rayburst 既有 portable 更新模块，新增关闭旧程序→备份替换→自动启动→清理旧包，失败回滚。
+- `desktop/src-tauri/Cargo.toml`、`build.rs`、`tauri.conf.json`、`icons/`：独立 Tauri 2 Windows EXE；不变更 Expo SDK 54 或移动端依赖。
+- `desktop/ui/index.html`：仅版本更新、开发服务启动/重启、扫码测试二维码。
+- `.github/workflows/jobwoker-windows.yml`：SourceCode 推送后 GitHub Actions 编译 Windows x64 便携 EXE，发布 GitHub Release 和 SHA256SUMS。
+- `desktop/README.md`：开发环境要求、真实二维码来源、Windows 与手机连接步骤。
+- `package.json`、`app.json`：仅版本 0.1.1 → 0.1.2；原有字段保持不动。
+
+**验证：** 已读取上版 AGENTS.md、CHANGELOG.md、package.json、app.json、Expo SDK 54 文档并核对分支 HEAD；检查新文件范围与 JSON 版本同步。Windows 运行与 Expo 真机扫码需以 Actions 构建和用户设备实际测试为准，不宣称未运行的测试已通过。
+
+**回滚基线：** `0e19e188a3d7e59118e1f7baa7905813cb9c1548`。
+
+**提交哈希及完整 DIFF：** 以本版本 GitHub commit 页面为准（提交后生成，避免为写入自身哈希再提交）。
+
+---
+
 ## v0.1.1 — 2026-11-02
 
 **修改范围：** 仅开发规范和版本元数据，不涉及地图、UI 或业务逻辑。

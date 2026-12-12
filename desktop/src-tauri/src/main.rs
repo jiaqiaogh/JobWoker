@@ -1,0 +1,456 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod portable;
+
+use qrcode::{render::svg, QrCode};
+use reqwest::blocking::{Client, ClientBuilder};
+use reqwest::header::LOCATION;
+use semver::Version;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{self, BufRead, BufReader, Read, Write},
+    path::{Component, Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex},
+    thread,
+    time::Duration,
+};
+use tauri::{AppHandle, Emitter, Manager};
+
+const REPO: &str = "jiaqiaogh/JobWoker";
+const PORT: u16 = 8081;
+const RELEASES: &str = "https://api.github.com/repos/jiaqiaogh/JobWoker/releases?per_page=30";
+
+#[derive(Default)]
+struct Launcher {
+    busy: AtomicBool,
+    child: Mutex<Option<Child>>,
+}
+
+#[derive(Serialize, Clone)]
+struct ServerEvent {
+    state: String,
+    message: String,
+    url: Option<String>,
+    svg: Option<String>,
+}
+
+fn notify(app: &AppHandle, state: &str, message: &str, url: Option<String>) {
+    let svg = url.as_deref().and_then(|s| {
+        QrCode::new(s.as_bytes()).ok()
+            .map(|q| q.render::<svg::Color>().min_dimensions(240, 240).build())
+    });
+    let _ = app.emit("server-status", ServerEvent {
+        state: state.into(), message: message.into(), url, svg,
+    });
+}
+
+fn client() -> Result<Client, String> {
+    ClientBuilder::new()
+        .user_agent("JobWoker-Launcher/0.1.2")
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+fn app_directory() -> Result<PathBuf, String> {
+    let root = std::env::var_os("LOCALAPPDATA")
+        .ok_or_else(|| "无法找到 Windows LOCALAPPDATA 目录".to_owned())?;
+    let base = PathBuf::from(root).join("JobWoker");
+    fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+    Ok(base)
+}
+
+fn check_node() -> Result<(), String> {
+    for (exe, args) in [("node", &["--version"][..]), ("npm.cmd", &["--version"][..])] {
+        let result = Command::new(exe).args(args).output()
+            .map_err(|_| format!("未找到 {exe}。请先安装 Node.js LTS，并重开 JOBWOKER。"))?;
+        if !result.status.success() {
+            return Err(format!("{exe} 无法运行，请检查 Node.js 安装。"));
+        }
+    }
+    Ok(())
+}
+
+fn current_source_revision(http: &Client) -> Result<String, String> {
+    let url = format!("https://api.github.com/repos/{REPO}/commits/SourceCode");
+    let data: Value = http.get(&url).send().map_err(|e| e.to_string())?
+        .error_for_status().map_err(|e| e.to_string())?
+        .json().map_err(|e| e.to_string())?;
+    let sha = data["sha"].as_str().ok_or("GitHub 未返回源码 SHA")?;
+    if sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("无效的 SourceCode Git SHA".into());
+    }
+    Ok(sha.to_owned())
+}
+
+fn unzip_project(bytes: &[u8], destination: &Path) -> Result<(), String> {
+    let mut archive = zip::ZipArchive::new(io::Cursor::new(bytes))
+        .map_err(|e| format!("源码压缩包无效：{e}"))?;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+        let enclosed = entry.enclosed_name()
+            .ok_or_else(|| "源码压缩包含非法路径".to_string())?;
+        let mut components = enclosed.components();
+        components.next(); // GitHub zip includes a repository root directory.
+        let mut relative = PathBuf::new();
+        for c in components {
+            if let Component::Normal(n) = c {
+                relative.push(n);
+            } else {
+                return Err("源码压缩包路径非法".into());
+            }
+        }
+        if relative.as_os_str().is_empty() { continue; }
+        let out = destination.join(relative);
+        if entry.is_dir() {
+            fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+        } else {
+            if let Some(parent) = out.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let mut file = fs::File::create(&out).map_err(|e| e.to_string())?;
+            io::copy(&mut entry, &mut file).map_err(|e| e.to_string())?;
+        }
+    }
+    if !destination.join("package-lock.json").exists() ||
+       !destination.join("node_modules").exists() && !destination.join("package.json").exists() {
+        return Err("下载的仓库缺少 Expo 项目依赖配置".into());
+    }
+    Ok(())
+}
+
+fn prepare_project(app: &AppHandle, http: &Client) -> Result<PathBuf, String> {
+    let base = app_directory()?;
+    let project = base.join("project");
+    let revision = current_source_revision(http)?;
+    if project.join("revision.txt").is_file() &&
+       fs::read_to_string(project.join("revision.txt")).unwrap_or_default() == revision &&
+       project.join("node_modules").is_dir() {
+        return Ok(project);
+    }
+
+    notify(app, "preparing", "正在下载 GitHub 最新 SourceCode…", None);
+    let zip_url = format!("https://api.github.com/repos/{REPO}/zipball/{revision}");
+    let response = http.get(&zip_url).send().map_err(|e| e.to_string())?
+        .error_for_status().map_err(|e| e.to_string())?;
+    if response.content_length().is_some_and(|n| n > 40_000_000) {
+        return Err("源码压缩包体积超过安全限制".into());
+    }
+    let zip = response.bytes().map_err(|e| e.to_string())?;
+    if zip.len() > 40_000_000 { return Err("源码压缩包过大".into()); }
+
+    let staging = base.join("project.pending");
+    if staging.exists() { fs::remove_dir_all(&staging).map_err(|e| e.to_string())?; }
+    fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+    unzip_project(&zip, &staging)?;
+
+    notify(app, "preparing", "第一次启动或源码更新：正在执行 npm ci 安装依赖…", None);
+    let result = Command::new("npm.cmd")
+        .arg("ci").arg("--no-audit").arg("--no-fund")
+        .current_dir(&staging)
+        .creation_flags(0x08000000)
+        .status()
+        .map_err(|e| format!("npm ci 启动失败：{e}"))?;
+    if !result.success() { return Err(format!("npm ci 失败，退出代码：{result}")); }
+    if !staging.join("node_modules").join("expo").is_dir() {
+        return Err("npm ci 完成后未找到 Expo CLI".into());
+    }
+    fs::write(staging.join("revision.txt"), &revision).map_err(|e| e.to_string())?;
+
+    let previous = base.join("project.previous");
+    if previous.exists() { fs::remove_dir_all(&previous).map_err(|e| e.to_string())?; }
+    if project.exists() { fs::rename(&project, &previous).map_err(|e| e.to_string())?; }
+    if let Err(e) = fs::rename(&staging, &project) {
+        if previous.exists() { let _ = fs::rename(&previous, &project); }
+        return Err(format!("无法更新本地手机源码：{e}"));
+    }
+    if previous.exists() { let _ = fs::remove_dir_all(previous); }
+    Ok(project)
+}
+
+fn stop_child(state: &Launcher) {
+    if let Ok(mut lock) = state.child.lock() {
+        if let Some(mut child) = lock.take() {
+            let pid = child.id().to_string();
+            let _ = Command::new("taskkill").args(["/PID", &pid, "/T", "/F"])
+                .creation_flags(0x08000000).status();
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn capture_output<R: Read + Send + 'static>(stream: R, output: Arc<Mutex<Option<String>>>) {
+    thread::spawn(move || {
+        for line in BufReader::new(stream).lines().map_while(Result::ok) {
+            if let Some(pos) = line.find("exp+") {
+                if let Some(candidate) = line[pos..].split_whitespace().next() {
+                    let clean = candidate.trim_end_matches(['\u{1b}', ')', ']', '.']);
+                    if clean.contains("expo-development-client/") &&
+                       clean.len() < 2048 && !clean.contains("localhost") {
+                        if let Ok(mut saved) = output.lock() { *saved = Some(clean.to_owned()); }
+                    }
+                }
+            }
+        }
+    });
+}
+
+fn discover_qr(http: &Client, logs: &Arc<Mutex<Option<String>>>) -> Option<String> {
+    let base = format!("http://127.0.0.1:{PORT}");
+    for platform in ["ios", "android"] {
+        let endpoint = format!("{base}/_expo/open?platform={platform}&runtime=custom");
+        if let Ok(reply) = http.get(endpoint).send() {
+            if let Ok(value) = reply.json::<Value>() {
+                if let Some(link) = value["url"].as_str() {
+                    if link.starts_with("exp+") && !link.contains("localhost") {
+                        return Some(link.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    let legacy_http = ClientBuilder::new().timeout(Duration::from_secs(2))
+        .redirect(reqwest::redirect::Policy::none()).build().ok()?;
+    for platform in ["ios", "android"] {
+        let url = format!("{base}/_expo/link?platform={platform}&runtime=custom");
+        if let Ok(reply) = legacy_http.get(url).send() {
+            if let Some(link) = reply.headers().get(LOCATION)
+                .and_then(|x| x.to_str().ok()) {
+                if link.starts_with("exp+") && !link.contains("localhost") {
+                    return Some(link.to_string());
+                }
+            }
+        }
+    }
+    logs.lock().ok().and_then(|l| l.clone())
+}
+
+fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool) {
+    let result = (|| -> Result<(), String> {
+        if restart { stop_child(&state); }
+        {
+            let mut holder = state.child.lock().map_err(|e| e.to_string())?;
+            if let Some(child) = holder.as_mut() {
+                if child.try_wait().map_err(|e| e.to_string())?.is_none() {
+                    return Err("开发服务已经运行，点击“重启开发服务”可重新启动".into());
+                }
+            }
+            holder.take();
+        }
+        if std::net::TcpStream::connect(("127.0.0.1", PORT)).is_ok() {
+            return Err("8081 端口被其他程序占用，请先关闭占用程序".into());
+        }
+        check_node()?;
+        let http = client()?;
+        let project = prepare_project(&app, &http)?;
+        notify(&app, "starting", "正在启动 Expo SDK 54 开发服务…", None);
+
+        let mut child = Command::new("node");
+        child.arg("node_modules/expo/bin/cli")
+            .args(["start", "--dev-client", "--host", "lan", "--port", "8081"])
+            .current_dir(&project)
+            .env("FORCE_COLOR", "0")
+            .stdout(Stdio::piped()).stderr(Stdio::piped())
+            .creation_flags(0x08000000);
+        let mut child = child.spawn().map_err(|e| format!("Expo 启动失败：{e}"))?;
+        let logs = Arc::new(Mutex::new(None));
+        if let Some(stdout) = child.stdout.take() {
+            capture_output(stdout, logs.clone());
+        }
+        if let Some(stderr) = child.stderr.take() {
+            capture_output(stderr, logs.clone());
+        }
+        {
+            let mut holder = state.child.lock().map_err(|e| e.to_string())?;
+            *holder = Some(child);
+        }
+        for _ in 0..90 {
+            {
+                let mut holder = state.child.lock().map_err(|e| e.to_string())?;
+                if let Some(proc) = holder.as_mut() {
+                    if let Some(exit) = proc.try_wait().map_err(|e| e.to_string())? {
+                        holder.take();
+                        return Err(format!("Expo 进程已退出：{exit}。请检查 Node.js 和项目依赖。"));
+                    }
+                } else {
+                    return Err("开发服务已停止".into());
+                }
+            }
+            if let Some(url) = discover_qr(&http, &logs) {
+                notify(&app, "ready", "● Expo 开发服务正在运行，可以手机扫码", Some(url));
+                return Ok(());
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
+        Err("Expo 启动后未能获取真实开发链接；请检查 LAN 网络、Windows 防火墙或 Expo 日志".into())
+    })();
+    if let Err(message) = result {
+        notify(&app, "error", &message, None);
+        stop_child(&state);
+    }
+    state.busy.store(false, Ordering::SeqCst);
+}
+
+fn start_job(app: AppHandle, restart: bool) -> Result<(), String> {
+    let state = app.state::<Arc<Launcher>>().inner().clone();
+    if state.busy.swap(true, Ordering::SeqCst) {
+        return Err("已有一个开发服务操作正在运行".into());
+    }
+    thread::spawn(move || launch_worker(app, state, restart));
+    Ok(())
+}
+
+#[tauri::command]
+fn start_server(app: AppHandle) -> Result<(), String> { start_job(app, false) }
+
+#[tauri::command]
+fn restart_server(app: AppHandle) -> Result<(), String> { start_job(app, true) }
+
+#[tauri::command]
+fn get_version() -> String { env!("CARGO_PKG_VERSION").to_owned() }
+
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    assets: Vec<Asset>,
+}
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    browser_download_url: String,
+    digest: Option<String>,
+    size: u64,
+}
+#[derive(Serialize)]
+struct Update {
+    version: String,
+}
+struct Candidate {
+    version: Version,
+    download_url: String,
+    sha256: String,
+    size: u64,
+}
+
+fn newest_release() -> Result<Option<Candidate>, String> {
+    let current = Version::parse(env!("CARGO_PKG_VERSION")).map_err(|e| e.to_string())?;
+    let releases: Vec<Release> = client()?.get(RELEASES).send()
+        .map_err(|e| e.to_string())?.error_for_status()
+        .map_err(|e| e.to_string())?.json().map_err(|e| e.to_string())?;
+    let mut found: Vec<Candidate> = Vec::new();
+    for release in releases {
+        if release.draft || release.prerelease { continue; }
+        let Ok(version) = Version::parse(release.tag_name.trim_start_matches('v')) else { continue; };
+        if version <= current { continue; }
+        let filename = format!("JobWoker_{version}_x64.exe");
+        let expected = format!("https://github.com/{REPO}/releases/download/{}/{}", release.tag_name, filename);
+        if let Some(asset) = release.assets.iter().find(|a| a.name == filename &&
+            a.browser_download_url == expected && a.size <= 200_000_000) {
+            if let Some(hash) = asset.digest.as_deref().and_then(|s| s.strip_prefix("sha256:")) {
+                if hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    found.push(Candidate {
+                        version, download_url: expected, sha256: hash.to_ascii_lowercase(), size: asset.size,
+                    });
+                }
+            }
+        }
+    }
+    Ok(found.into_iter().max_by(|a,b| a.version.cmp(&b.version)))
+}
+
+#[tauri::command]
+async fn check_update() -> Result<Option<Update>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        newest_release().map(|v| v.map(|c| Update{version:c.version.to_string()}))
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize, Clone)]
+struct DownloadProgress {
+    downloaded: u64,
+    total: u64,
+    message: String,
+}
+
+fn download_and_replace(app: AppHandle, version: String) -> Result<(), String> {
+    let selected = newest_release()?
+        .ok_or("没有找到更新；可能已经是最新版本")?;
+    if selected.version.to_string() != version {
+        return Err("GitHub 发布版本已变化，请重新检查更新".into());
+    }
+    let mut response = client()?.get(&selected.download_url).send()
+        .map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    let mut buffer = [0u8; 65536];
+    loop {
+        let size = response.read(&mut buffer).map_err(|e| e.to_string())?;
+        if size == 0 { break; }
+        bytes.extend_from_slice(&buffer[..size]);
+        if bytes.len() > 200_000_000 { return Err("更新文件超过安全限制".into()); }
+        let _ = app.emit("update-progress", DownloadProgress {
+            downloaded: bytes.len() as u64,
+            total: selected.size,
+            message: format!("正在下载 v{version}（{}%）", if selected.size == 0 { 0 } else {
+                (bytes.len() as u64 * 100 / selected.size).min(100)
+            }),
+        });
+    }
+    if bytes.len() as u64 != selected.size { return Err("下载文件长度不匹配".into()); }
+    if format!("{:x}", Sha256::digest(&bytes)) != selected.sha256 {
+        return Err("更新 SHA256 校验失败，已拒绝替换 EXE".into());
+    }
+    let target = std::env::current_exe().map_err(|e| e.to_string())?;
+    let folder = target.parent().ok_or("无法确定 EXE 所在目录")?;
+    let stage = folder.join(format!("jobwoker-update-{version}"));
+    fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
+    let staged = stage.join("JobWoker.exe");
+    fs::write(&staged, bytes).map_err(|e| e.to_string())?;
+    // RAYBURST portable two-phase replacement: the verified new EXE
+    // waits for this process to exit, replaces the target, relaunches and cleans.
+    let app_state = app.state::<Arc<Launcher>>().inner().clone();
+    stop_child(&app_state);
+    Command::new(&staged)
+        .args(["--replace-portable", &target.to_string_lossy(), &std::process::id().to_string()])
+        .spawn().map_err(|e| format!("更新程序启动失败：{e}"))?;
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle, version: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || download_and_replace(app, version))
+        .await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn open_repository() -> Result<(), String> {
+    Command::new("cmd")
+        .args(["/C", "start", "", "https://github.com/jiaqiaogh/JobWoker"])
+        .creation_flags(0x08000000)
+        .spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+fn main() {
+    if let Err(e) = portable::prepare() {
+        eprintln!("JobWoker portable update error: {e}");
+        std::process::exit(1);
+    }
+    tauri::Builder::default()
+        .manage(Arc::new(Launcher::default()))
+        .invoke_handler(tauri::generate_handler![
+            get_version, start_server, restart_server, check_update, install_update, open_repository
+        ])
+        .run(tauri::generate_context!())
+        .expect("JobWoker Windows launcher startup failed");
+}

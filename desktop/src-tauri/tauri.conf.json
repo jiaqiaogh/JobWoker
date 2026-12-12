@@ -1,0 +1,35 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "JobWoker",
+  "version": "0.1.2",
+  "identifier": "com.dollarchang.jobwoker.launcher",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "JOBWOKER · 手机开发测试",
+        "width": 760,
+        "height": 530,
+        "minWidth": 760,
+        "minHeight": 530,
+        "resizable": false,
+        "center": true,
+        "backgroundColor": "#0f111c"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ]
+  }
+}
