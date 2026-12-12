@@ -7,6 +7,14 @@
 
 ---
 
+## v0.1.13 — 2026-12-12
+
+- WorkMap.tsx：三处 StyleSheet.absoluteFillObject 替换为 StyleSheet.absoluteFill，恢复地图和卡片绝对定位；不修改其他布局或业务逻辑。
+- 同步版本元数据，依赖不变。静态检查通过；Windows 编译和 iPhone 地图显示待验证。
+- 基准：cacee759b4eb3d02d740c2803b2887a5555b1fd9。
+
+---
+
 ## v0.1.12 — 2026-12-12
 
 - WorkMap.tsx：为现有 ClusterMap 增加 mapRef 回调，修复第三方组件调用未定义回调导致的渲染错误；保留 ref 和地图聚合、UI、业务逻辑。

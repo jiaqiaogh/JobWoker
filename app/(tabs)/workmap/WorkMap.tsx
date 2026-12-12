@@ -995,7 +995,7 @@ const styles=
 
 
     map:{
-      ...StyleSheet.absoluteFillObject
+      ...StyleSheet.absoluteFill
     },
 
 
@@ -1188,13 +1188,13 @@ const styles=
     */
 
     smallCardWrap:{
-      ...StyleSheet.absoluteFillObject,
+      ...StyleSheet.absoluteFill,
       zIndex:50
     },
 
 
     detailCardWrap:{
-      ...StyleSheet.absoluteFillObject,
+      ...StyleSheet.absoluteFill,
       zIndex:60
     },
 
