@@ -222,13 +222,13 @@ fn stop_child(state: &Launcher) {
     }
 }
 
-fn capture_output<R: Read + Send + 'static>(stream: R, log: Arc<Mutex<fs::File>>, app: AppHandle) {
+fn capture_output<R: Read + Send + 'static>(stream: R, log: Arc<Mutex<fs::File>>, app: AppHandle) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         for line in BufReader::new(stream).lines().map_while(Result::ok) {
             if let Ok(mut file) = log.lock() { let _ = writeln!(file, "{line}"); }
             let _ = app.emit("server-log", &line);
         }
-    });
+    })
 }
 
 fn metro_ready(http: &Client) -> bool {
@@ -325,18 +325,19 @@ fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool, dev_client
         let logs = Arc::new(Mutex::new(fs::File::create(&log_path).map_err(|e| e.to_string())?));
         let mut child = runtime.node_command();
         child.arg("node_modules/expo/bin/cli")
-            .args(["start", if dev_client { "--dev-client" } else { "--go" }, "--host", "lan", "--port", "8081"])
+            .args(["start", if dev_client { "--dev-client" } else { "--go" }, "--port", "8081"])
             .current_dir(&project)
             .env("FORCE_COLOR", "0")
             .stdout(Stdio::piped()).stderr(Stdio::piped())
             .creation_flags(0x08000000);
-        if !dev_client { child.arg("--offline"); }
+        if dev_client { child.args(["--host", "lan"]); } else { child.arg("--offline"); }
         let mut child = child.spawn().map_err(|e| format!("Expo 启动失败：{e}"))?;
+        let mut readers = Vec::new();
         if let Some(stdout) = child.stdout.take() {
-            capture_output(stdout, logs.clone(), app.clone());
+            readers.push(capture_output(stdout, logs.clone(), app.clone()));
         }
         if let Some(stderr) = child.stderr.take() {
-            capture_output(stderr, logs.clone(), app.clone());
+            readers.push(capture_output(stderr, logs.clone(), app.clone()));
         }
         {
             let mut holder = state.child.lock().map_err(|e| e.to_string())?;
@@ -350,7 +351,11 @@ fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool, dev_client
                 if let Some(proc) = holder.as_mut() {
                     if let Some(exit) = proc.try_wait().map_err(|e| e.to_string())? {
                         holder.take();
-                        return Err(format!("Expo 进程已退出：{exit}。请检查 Node.js 和项目依赖。"));
+                        for reader in readers.drain(..) { let _ = reader.join(); }
+                        let output = fs::read_to_string(&log_path).unwrap_or_default();
+                        let detail = output.lines().rev().find(|line| line.contains("CommandError") || line.contains("Error:"))
+                            .or_else(|| output.lines().rev().find(|line| !line.trim().is_empty())).unwrap_or("无错误输出");
+                        return Err(format!("Expo 进程已退出：{exit}。{}；日志：{}", detail.chars().take(600).collect::<String>(), log_path.display()));
                     }
                 } else {
                     return Err("开发服务已停止".into());

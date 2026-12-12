@@ -7,6 +7,15 @@
 
 ---
 
+## v0.1.10 — 2026-12-12
+
+- Expo Go 仅传 --offline，不再同时传 --host lan；专用开发版继续使用 --host lan。SDK 54 resolveHostType 明确禁止组合，offline 自动选择 LAN。
+- Expo 退出时等待日志读取完成，显示实际错误及 expo.log 路径；保留 iOS Manifest 验证。
+- 仅 main.rs 与版本元数据变更；UI、依赖声明、手机业务、自动更新和部署不变。
+- 基准：dd3be26df67d0cf8ab9a391c47ccf0234526b298；已核对 SDK 54 官方源码，Windows 编译及真机测试待验证。
+
+---
+
 ## v0.1.9 — 2026-12-12
 
 - Expo Go 使用官方 --offline 参数，避免局域网测试触发在线认证；专用开发版不变。
