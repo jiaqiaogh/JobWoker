@@ -497,6 +497,7 @@ export default function WorkMap(){
 
       <ClusterMap
         ref={mapRef}
+        mapRef={(map: any) => { mapRef.current = map; }}
 
         style={styles.map}
 
