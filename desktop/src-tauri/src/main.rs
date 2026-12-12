@@ -237,24 +237,30 @@ fn metro_ready(http: &Client) -> bool {
         .is_ok_and(|s| s.trim() == "packager-status:running")
 }
 
-fn discover_qr(runtime: &node_runtime::Runtime, project: &Path) -> Result<String, String> {
+fn discover_qr(runtime: &node_runtime::Runtime, project: &Path, dev_client: bool) -> Result<String, String> {
     // Resolve the installed SDK 54 CLI, not a separately installed or newer CLI.
     let script = r#"const path = require('path');
 const root = path.dirname(require.resolve('expo/package.json'));
 const cli = path.dirname(require.resolve('@expo/cli/package.json', {paths:[root]}));
 const {UrlCreator} = require(path.join(cli,'build/src/start/server/UrlCreator.js'));
 const {expo} = require(path.join(process.cwd(),'app.json'));
-const url = new UrlCreator({hostType:'lan',scheme:expo.scheme},{port:8081}).constructDevClientUrl();
+const creator = new UrlCreator({hostType:'lan',scheme:expo.scheme},{port:8081});
+const url = process.argv[1] === 'dev' ? creator.constructDevClientUrl() : creator.constructUrl({scheme:'exp'});
 if (!url) throw new Error('Expo did not resolve a development URL');
 console.log(url);"#;
-    let output = runtime.node_command().args(["-e", script]).current_dir(project)
+    let output = runtime.node_command().args(["-e", script, if dev_client { "dev" } else { "go" }]).current_dir(project)
         .output().map_err(|e| e.to_string())?;
     if !output.status.success() { return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()); }
     let url = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     let parsed = reqwest::Url::parse(&url).map_err(|e| e.to_string())?;
-    let manifest = parsed.query_pairs().find(|(k,_)| k == "url")
-        .ok_or("Expo URI missing manifest URL")?.1;
-    let manifest = reqwest::Url::parse(&manifest).map_err(|e| e.to_string())?;
+    let manifest = if dev_client {
+        let inner = parsed.query_pairs().find(|(k,_)| k == "url")
+            .ok_or("Expo URI missing manifest URL")?.1;
+        reqwest::Url::parse(&inner).map_err(|e| e.to_string())?
+    } else {
+        if parsed.scheme() != "exp" { return Err("Expo Go URI must use exp://".into()); }
+        parsed
+    };
     if manifest.host_str().is_none_or(|h| h == "localhost" || h == "127.0.0.1" || h == "::1") {
         return Err("Expo 返回了本机回环地址，手机无法访问".into());
     }
@@ -272,7 +278,7 @@ fn fit_window(window: tauri::WebviewWindow, height: f64) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool) {
+fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool, dev_client: bool) {
     let result = (|| -> Result<(), String> {
         if restart { stop_child(&state); }
         {
@@ -298,7 +304,7 @@ fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool) {
         let logs = Arc::new(Mutex::new(fs::File::create(&log_path).map_err(|e| e.to_string())?));
         let mut child = runtime.node_command();
         child.arg("node_modules/expo/bin/cli")
-            .args(["start", "--dev-client", "--host", "lan", "--port", "8081"])
+            .args(["start", if dev_client { "--dev-client" } else { "--go" }, "--host", "lan", "--port", "8081"])
             .current_dir(&project)
             .env("FORCE_COLOR", "0")
             .stdout(Stdio::piped()).stderr(Stdio::piped())
@@ -329,7 +335,7 @@ fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool) {
                 }
             }
             if metro_ready(&qr_http) {
-                match discover_qr(&runtime, &project) {
+                match discover_qr(&runtime, &project, dev_client) {
                     Ok(url) => notify(&app, "ready", "● Expo 开发服务正在运行，可以手机扫码", Some(url)),
                     Err(e) => notify(&app, "running", &format!("Metro 已运行，但链接获取失败：{e}；日志：{}", log_path.display()), None),
                 }
@@ -346,20 +352,20 @@ fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool) {
     state.busy.store(false, Ordering::SeqCst);
 }
 
-fn start_job(app: AppHandle, restart: bool) -> Result<(), String> {
+fn start_job(app: AppHandle, restart: bool, dev_client: bool) -> Result<(), String> {
     let state = app.state::<Arc<Launcher>>().inner().clone();
     if state.busy.swap(true, Ordering::SeqCst) {
         return Err("已有一个开发服务操作正在运行".into());
     }
-    thread::spawn(move || launch_worker(app, state, restart));
+    thread::spawn(move || launch_worker(app, state, restart, dev_client));
     Ok(())
 }
 
 #[tauri::command]
-fn start_server(app: AppHandle) -> Result<(), String> { start_job(app, false) }
+fn start_server(app: AppHandle, dev_client: bool) -> Result<(), String> { start_job(app, false, dev_client) }
 
 #[tauri::command]
-fn restart_server(app: AppHandle) -> Result<(), String> { start_job(app, true) }
+fn restart_server(app: AppHandle, dev_client: bool) -> Result<(), String> { start_job(app, true, dev_client) }
 
 #[tauri::command]
 fn get_version() -> String { env!("CARGO_PKG_VERSION").to_owned() }

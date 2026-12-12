@@ -42,6 +42,7 @@
       <h2>开发服务</h2>
       <div class="info"><span>Expo SDK</span><strong>54（手机源码不变）</strong></div>
       <div class="info"><span>端口</span><strong>8081</strong></div>
+      <div class="info"><span>测试模式</span><select id="mode" style="max-width:170px;background:#2b293d;color:#fff;border:1px solid #4c4562;border-radius:5px"><option value="go">Expo Go</option><option value="dev">JOBWOKER 开发版</option></select></div>
       <div id="server-status" class="status">● 尚未启动</div>
       <button class="primary" id="start">启动手机测试</button>
       <button class="secondary" id="restart">重启开发服务</button>
@@ -49,7 +50,7 @@
     <section class="panel">
       <h2>手机扫码测试</h2>
       <div class="qr" id="qr"><div class="qr-placeholder"><div class="square"></div><span>启动开发服务后<br>显示真实二维码</span></div></div>
-      <div class="hint">请使用已安装的 JOBWOKER 开发版扫码<br>电脑和手机需连接同一个局域网</div>
+      <div class="hint" id="scan-hint">请使用 iPhone 相机扫码，打开 Expo Go<br>电脑和手机需连接同一个局域网</div>
       <div class="url" id="url"></div>
     </section>
   </main>
@@ -85,19 +86,20 @@
       }catch(e){status('update-status','更新检查失败：'+formatError(e),true);}
       finally{setBusy(false);}
     }
+    let activeMode=null;
     async function start(restart=false){
-      if(serverBusy)return;serverBusy=true;el('start').disabled=true;el('restart').disabled=true;
+      if(serverBusy)return;const mode=el('mode').value;restart=restart||(activeMode!==null&&activeMode!==mode);activeMode=mode;serverBusy=true;el('mode').disabled=true;el('scan-hint').textContent=mode==='go'?'请使用 iPhone 相机扫码，打开 Expo Go；电脑和手机需连接同一个局域网':'请使用已安装的 JOBWOKER 开发版扫码；电脑和手机需连接同一个局域网';el('start').disabled=true;el('restart').disabled=true;
       el('qr').innerHTML='<div class="qr-placeholder">正在准备手机开发服务…</div>';set('url','');
       status('server-status','正在准备源码与 Expo 服务…');
-      try{await invoke(restart?'restart_server':'start_server');}
-      catch(e){status('server-status',formatError(e),true);serverBusy=false;el('start').disabled=false;el('restart').disabled=false;}
+      try{await invoke(restart?'restart_server':'start_server',{devClient:mode==='dev'});}
+      catch(e){status('server-status',formatError(e),true);serverBusy=false;el('mode').disabled=false;el('start').disabled=false;el('restart').disabled=false;}
       finally{}
     }
     const subscriptions = [listen('server-status',event=>{
       const p=event.payload||{};
       status('server-status',p.message||p.state,p.state==='error');
       if(p.message)set('message',p.message);
-      if(['ready','error','stopped','running'].includes(p.state)){serverBusy=false;el('start').disabled=false;el('restart').disabled=false;}
+      if(['ready','error','stopped','running'].includes(p.state)){serverBusy=false;el('mode').disabled=false;el('start').disabled=false;el('restart').disabled=false;}
       if(p.state==='ready'&&p.svg&&p.url){
         el('qr').innerHTML=p.svg;set('url',p.url);
       }
