@@ -237,6 +237,27 @@ fn metro_ready(http: &Client) -> bool {
         .is_ok_and(|s| s.trim() == "packager-status:running")
 }
 
+fn verify_ios_manifest(http: &Client, url: &str) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(url).map_err(|e| e.to_string())?;
+    let mut manifest = reqwest::Url::parse(&format!("http://127.0.0.1:{PORT}/")).map_err(|e| e.to_string())?;
+    manifest.set_path(parsed.path());
+    let response = http.get(manifest)
+        .header("expo-platform", "ios")
+        .header("expo-protocol-version", "0")
+        .header("accept", "application/expo+json, application/json")
+        .send().map_err(|e| e.to_string())?;
+    let status = response.status();
+    let body = response.text().map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        return Err(format!("iOS Manifest HTTP {status}: {}", body.chars().take(600).collect::<String>()));
+    }
+    let data: Value = serde_json::from_str(&body).map_err(|e| format!("iOS Manifest JSON 无效：{e}"))?;
+    if data["launchAsset"]["url"].as_str().is_none() {
+        return Err("iOS Manifest 缺少 launchAsset.url".into());
+    }
+    Ok(())
+}
+
 fn discover_qr(runtime: &node_runtime::Runtime, project: &Path, dev_client: bool) -> Result<String, String> {
     // Resolve the installed SDK 54 CLI, not a separately installed or newer CLI.
     let script = r#"const path = require('path');
@@ -309,6 +330,7 @@ fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool, dev_client
             .env("FORCE_COLOR", "0")
             .stdout(Stdio::piped()).stderr(Stdio::piped())
             .creation_flags(0x08000000);
+        if !dev_client { child.arg("--offline"); }
         let mut child = child.spawn().map_err(|e| format!("Expo 启动失败：{e}"))?;
         if let Some(stdout) = child.stdout.take() {
             capture_output(stdout, logs.clone(), app.clone());
@@ -336,7 +358,17 @@ fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool, dev_client
             }
             if metro_ready(&qr_http) {
                 match discover_qr(&runtime, &project, dev_client) {
-                    Ok(url) => notify(&app, "ready", "● Expo 开发服务正在运行，可以手机扫码", Some(url)),
+                    Ok(url) => {
+                        if !dev_client {
+                            notify(&app, "starting", "正在验证 iPhone Manifest…", None);
+                            let manifest_http = ClientBuilder::new().no_proxy().timeout(Duration::from_secs(30)).build().map_err(|e| e.to_string())?;
+                            if let Err(e) = verify_ios_manifest(&manifest_http, &url) {
+                                notify(&app, "running", &format!("Metro 已运行，但 iPhone Manifest 验证失败：{e}；日志：{}", log_path.display()), None);
+                                return Ok(());
+                            }
+                        }
+                        notify(&app, "ready", "● Expo 开发服务正在运行，可以手机扫码", Some(url));
+                    },
                     Err(e) => notify(&app, "running", &format!("Metro 已运行，但链接获取失败：{e}；日志：{}", log_path.display()), None),
                 }
                 return Ok(());
