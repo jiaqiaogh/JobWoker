@@ -7,6 +7,16 @@
 
 ---
 
+## v0.1.6 — 2026-12-12
+
+- 修复依赖锁缺失地图聚合包：在安装前使用 npm 官方 package-lock-only 解析缺失条目，再执行严格 npm ci；不修改现有依赖声明，不使用 force。
+- npm stdout/stderr 持久保存至本地 npm-lock.log / npm-ci.log，失败显示错误摘要和日志路径。
+- Actions 增加 Node 22、锁定文件生成及 npm ci 验证，失败阻止 EXE 发布。
+- 锁文件版本元数据同步；缺失的依赖解析由 npm 在 CI 和本地执行，仓库锁文件仍需后续以验证生成的完整文件固化。
+- 基准：bb123e1391e32e427ace7d7b8790115f5f27b717；实际安装与编译待 Actions 验证。
+
+---
+
 ## v0.1.5 — 2026-12-12
 
 - 新增 `node_runtime.rs`：检测系统及专属 Node/npm，缺失时从 nodejs.org 下载 Node 22 LTS x64 ZIP，核验官方 SHA256，解压验证并复用；仅对子进程配置 PATH。

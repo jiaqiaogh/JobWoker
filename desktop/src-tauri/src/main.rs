@@ -109,6 +109,49 @@ fn unzip_project(bytes: &[u8], destination: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn run_npm(app: &AppHandle, runtime: &node_runtime::Runtime, staging: &Path, phase: &str, args: &[&str]) -> Result<(), String> {
+    let log_path = app_directory()?.join(format!("npm-{phase}.log"));
+    notify(app, "preparing", &format!("正在执行 npm {phase}…"), None);
+    let mut npm = runtime.npm_command()
+        .args(args)
+        .args(["--no-audit", "--no-fund", "--loglevel", "verbose"])
+        .current_dir(staging)
+        .creation_flags(0x08000000)
+        .stdout(Stdio::piped()).stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("npm ci 启动失败：{e}"))?;
+    let mut readers = Vec::new();
+    let log = Arc::new(Mutex::new(fs::File::create(&log_path).map_err(|e| e.to_string())?));
+    let tail = Arc::new(Mutex::new(std::collections::VecDeque::<String>::new()));
+    for stream in [npm.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>), npm.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>)].into_iter().flatten() {
+        let app = app.clone(); let log = log.clone(); let tail = tail.clone();
+        readers.push(thread::spawn(move || {
+            for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                if let Ok(mut f) = log.lock() { let _ = writeln!(f, "{line}"); }
+                if let Ok(mut t) = tail.lock() { if t.len() >= 12 { t.pop_front(); } t.push_back(line.clone()); }
+                let _ = app.emit("server-log", &line);
+            }
+        }));
+    }
+    let deadline = Instant::now() + Duration::from_secs(600);
+    let result = loop {
+        if let Some(status) = npm.try_wait().map_err(|e| e.to_string())? { break status; }
+        if Instant::now() >= deadline {
+            let _ = Command::new("taskkill").args(["/PID", &npm.id().to_string(), "/T", "/F"]).creation_flags(0x08000000).status();
+            let _ = npm.kill(); let _ = npm.wait();
+            return Err(format!("npm {phase} 超时（10分钟），日志：{}", log_path.display()));
+        }
+        thread::sleep(Duration::from_millis(250));
+    };
+    for reader in readers { let _ = reader.join(); }
+    if !result.success() {
+        let detail = tail.lock().map(|t| t.iter().filter(|l| l.contains("error") || l.contains("ERR!")).take(4).cloned().collect::<Vec<_>>().join("\n")).unwrap_or_default();
+        return Err(format!("npm {phase} 失败：{result}\n{detail}\n日志：{}", log_path.display()));
+    }
+    Ok(())
+
+}
+
 fn prepare_project(app: &AppHandle, http: &Client, runtime: &node_runtime::Runtime) -> Result<PathBuf, String> {
     let base = app_directory()?;
     let project = base.join("project");
@@ -150,28 +193,8 @@ fn prepare_project(app: &AppHandle, http: &Client, runtime: &node_runtime::Runti
     }
 
 
-    notify(app, "preparing", "第一次启动或源码更新：正在执行 npm ci 安装依赖…", None);
-    let mut npm = runtime.npm_command()
-        .args(["ci", "--no-audit", "--no-fund", "--loglevel", "verbose"])
-        .current_dir(&staging)
-        .creation_flags(0x08000000)
-        .stdout(Stdio::piped()).stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("npm ci 启动失败：{e}"))?;
-    let logs = Arc::new(Mutex::new(None));
-    if let Some(out) = npm.stdout.take() { capture_output(out, logs.clone(), app.clone()); }
-    if let Some(out) = npm.stderr.take() { capture_output(out, logs.clone(), app.clone()); }
-    let deadline = Instant::now() + Duration::from_secs(600);
-    let result = loop {
-        if let Some(status) = npm.try_wait().map_err(|e| e.to_string())? { break status; }
-        if Instant::now() >= deadline {
-            let _ = Command::new("taskkill").args(["/PID", &npm.id().to_string(), "/T", "/F"]).creation_flags(0x08000000).status();
-            let _ = npm.kill(); let _ = npm.wait();
-            return Err("npm ci 安装超时（10分钟）".into());
-        }
-        thread::sleep(Duration::from_millis(250));
-    };
-    if !result.success() { return Err(format!("npm ci 失败，退出代码：{result}")); }
+    run_npm(app, runtime, &staging, "lock", &["install", "--package-lock-only", "--ignore-scripts"])?;
+    run_npm(app, runtime, &staging, "ci", &["ci"])?;
     if !staging.join("node_modules").join("expo").is_dir() {
         return Err("npm ci 完成后未找到 Expo CLI".into());
     }
