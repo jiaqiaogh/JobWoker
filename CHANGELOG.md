@@ -7,6 +7,15 @@
 
 ---
 
+## v0.1.3 — 2026-12-12
+
+- `desktop/src-tauri/Cargo.toml`：补充 `Win32_UI_WindowsAndMessaging` feature，修复 Actions 49004297937 的 E0432 ShellExecuteW 导入错误；版本 0.1.2 → 0.1.3（2 行替换）。
+- `desktop/src-tauri/tauri.conf.json`、`package.json`、`app.json`：各仅替换一行版本号。UI、更新逻辑、手机业务源码不动。
+- 验证：核对 HEAD、原始编译日志及 RAYBURST 依赖配置；Windows 编译待 Actions 验证。
+- 回滚基线：`bfe785292b34ecc30e64cf53fb1c4f47b4eea744`。本次提交 SHA 与 DIFF 见 GitHub commit。
+
+---
+
 ## v0.1.2 — 2026-12-12
 
 **授权范围：** Windows x64 手机开发测试启动器、Expo 真二维码、GitHub Actions 编译和单文件便携更新；原有手机端业务代码不改。
