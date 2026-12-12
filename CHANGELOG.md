@@ -7,6 +7,15 @@
 
 ---
 
+## v0.1.5 — 2026-12-12
+
+- 新增 `node_runtime.rs`：检测系统及专属 Node/npm，缺失时从 nodejs.org 下载 Node 22 LTS x64 ZIP，核验官方 SHA256，解压验证并复用；仅对子进程配置 PATH。
+- `main.rs`：调用统一运行环境模块，复用既有 ZIP 解压、npm 安装及 Expo 启动流程；更新模块和手机业务不变。
+- `desktop/README.md` 更新运行环境说明；四处版本元数据同步 0.1.5。
+- 基准：53b647ccdc4fe3e561a5978563cc6fa0ebf9a154；Windows 编译、自动部署与真机扫码待验证。
+
+---
+
 ## v0.1.4 — 2026-12-12
 
 - 修复桌面开发服务事件权限、监听初始化、重复启动保护、源码下载进度、npm/Expo 日志和 npm 安装超时（10分钟）、二维码接受项目 findwork scheme。

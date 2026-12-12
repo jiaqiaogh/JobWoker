@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod portable;
+mod node_runtime;
 
 use qrcode::{render::svg, QrCode};
 use reqwest::blocking::{Client, ClientBuilder};
@@ -64,17 +65,6 @@ fn app_directory() -> Result<PathBuf, String> {
     Ok(base)
 }
 
-fn check_node() -> Result<(), String> {
-    for (exe, args) in [("node", &["--version"][..]), ("npm.cmd", &["--version"][..])] {
-        let result = Command::new(exe).args(args).output()
-            .map_err(|_| format!("未找到 {exe}。请先安装 Node.js LTS，并重开 JOBWOKER。"))?;
-        if !result.status.success() {
-            return Err(format!("{exe} 无法运行，请检查 Node.js 安装。"));
-        }
-    }
-    Ok(())
-}
-
 fn current_source_revision(http: &Client) -> Result<String, String> {
     let url = format!("https://api.github.com/repos/{REPO}/commits/SourceCode");
     let data: Value = http.get(&url).send().map_err(|e| e.to_string())?
@@ -116,14 +106,10 @@ fn unzip_project(bytes: &[u8], destination: &Path) -> Result<(), String> {
             io::copy(&mut entry, &mut file).map_err(|e| e.to_string())?;
         }
     }
-    if !destination.join("package-lock.json").exists() ||
-       !destination.join("node_modules").exists() && !destination.join("package.json").exists() {
-        return Err("下载的仓库缺少 Expo 项目依赖配置".into());
-    }
     Ok(())
 }
 
-fn prepare_project(app: &AppHandle, http: &Client) -> Result<PathBuf, String> {
+fn prepare_project(app: &AppHandle, http: &Client, runtime: &node_runtime::Runtime) -> Result<PathBuf, String> {
     let base = app_directory()?;
     let project = base.join("project");
     notify(app, "preparing", "正在查询 GitHub 源码版本…", None);
@@ -158,10 +144,15 @@ fn prepare_project(app: &AppHandle, http: &Client) -> Result<PathBuf, String> {
     if staging.exists() { fs::remove_dir_all(&staging).map_err(|e| e.to_string())?; }
     fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
     unzip_project(&zip, &staging)?;
+    if !staging.join("package-lock.json").exists() ||
+       !staging.join("node_modules").exists() && !staging.join("package.json").exists() {
+        return Err("下载的仓库缺少 Expo 项目依赖配置".into());
+    }
+
 
     notify(app, "preparing", "第一次启动或源码更新：正在执行 npm ci 安装依赖…", None);
-    let mut npm = Command::new("cmd.exe")
-        .args(["/D", "/C", "npm.cmd", "ci", "--no-audit", "--no-fund", "--loglevel", "verbose"])
+    let mut npm = runtime.npm_command()
+        .args(["ci", "--no-audit", "--no-fund", "--loglevel", "verbose"])
         .current_dir(&staging)
         .creation_flags(0x08000000)
         .stdout(Stdio::piped()).stderr(Stdio::piped())
@@ -273,12 +264,12 @@ fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool) {
             return Err("8081 端口被其他程序占用，请先关闭占用程序".into());
         }
         notify(&app, "preparing", "正在检查 Node.js 和 npm…", None);
-        check_node()?;
+        let runtime = node_runtime::ensure(&app)?;
         let http = client()?;
-        let project = prepare_project(&app, &http)?;
+        let project = prepare_project(&app, &http, &runtime)?;
         notify(&app, "starting", "正在启动 Expo SDK 54 开发服务…", None);
 
-        let mut child = Command::new("node");
+        let mut child = runtime.node_command();
         child.arg("node_modules/expo/bin/cli")
             .args(["start", "--dev-client", "--host", "lan", "--port", "8081"])
             .current_dir(&project)
