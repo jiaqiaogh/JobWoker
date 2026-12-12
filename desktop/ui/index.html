@@ -83,26 +83,28 @@
       el('qr').innerHTML='<div class="qr-placeholder">正在准备手机开发服务…</div>';set('url','');
       status('server-status','正在准备源码与 Expo 服务…');
       try{await invoke(restart?'restart_server':'start_server');}
-      catch(e){status('server-status',formatError(e),true);}
-      finally{serverBusy=false;el('start').disabled=false;el('restart').disabled=false;}
+      catch(e){status('server-status',formatError(e),true);serverBusy=false;el('start').disabled=false;el('restart').disabled=false;}
+      finally{}
     }
-    listen('server-status',event=>{
+    const subscriptions = [listen('server-status',event=>{
       const p=event.payload||{};
       status('server-status',p.message||p.state,p.state==='error');
       if(p.message)set('message',p.message);
+      if(['ready','error','stopped','running'].includes(p.state)){serverBusy=false;el('start').disabled=false;el('restart').disabled=false;}
       if(p.state==='ready'&&p.svg&&p.url){
         el('qr').innerHTML=p.svg;set('url',p.url);
       }
       if(p.state==='stopped'||p.state==='error'){
         el('qr').innerHTML='<div class="qr-placeholder"><div class="square"></div>等待开发服务</div>';set('url','');
       }
-    });
-    listen('update-progress',event=>{
+    }), listen('server-log',event=>{set('message',String(event.payload||''));}), listen('update-progress',event=>{
       const p=event.payload||{};
       el('progress').style.display='block';
       if(p.total>0)el('bar').style.width=(100*p.downloaded/p.total).toFixed(1)+'%';
       status('update-status',p.message||('下载中 '+Math.round(100*p.downloaded/p.total)+'%'));
-    });
+    })];
+    el('start').disabled=true;el('restart').disabled=true;
+    Promise.all(subscriptions).then(()=>{el('start').disabled=false;el('restart').disabled=false;}).catch(e=>status('server-status','事件监听失败：'+formatError(e),true));
     el('check').addEventListener('click',check);
     el('start').addEventListener('click',()=>start(false));
     el('restart').addEventListener('click',()=>start(true));

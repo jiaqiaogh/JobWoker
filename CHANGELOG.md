@@ -7,6 +7,14 @@
 
 ---
 
+## v0.1.4 — 2026-12-12
+
+- 修复桌面开发服务事件权限、监听初始化、重复启动保护、源码下载进度、npm/Expo 日志和 npm 安装超时（10分钟）、二维码接受项目 findwork scheme。
+- 仅桌面启动流程和版本元数据变更；自动替换模块及手机业务代码不动。
+- 基准：6747d2ed08e44db7a2fae9460bb08690dda2a28a；Windows 编译与真机测试待验证。
+
+---
+
 ## v0.1.3 — 2026-12-12
 
 - `desktop/src-tauri/Cargo.toml`：补充 `Win32_UI_WindowsAndMessaging` feature，修复 Actions 49004297937 的 E0432 ShellExecuteW 导入错误；版本 0.1.2 → 0.1.3（2 行替换）。

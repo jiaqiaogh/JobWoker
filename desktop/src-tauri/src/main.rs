@@ -16,7 +16,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -126,6 +126,7 @@ fn unzip_project(bytes: &[u8], destination: &Path) -> Result<(), String> {
 fn prepare_project(app: &AppHandle, http: &Client) -> Result<PathBuf, String> {
     let base = app_directory()?;
     let project = base.join("project");
+    notify(app, "preparing", "正在查询 GitHub 源码版本…", None);
     let revision = current_source_revision(http)?;
     if project.join("revision.txt").is_file() &&
        fs::read_to_string(project.join("revision.txt")).unwrap_or_default() == revision &&
@@ -140,7 +141,17 @@ fn prepare_project(app: &AppHandle, http: &Client) -> Result<PathBuf, String> {
     if response.content_length().is_some_and(|n| n > 40_000_000) {
         return Err("源码压缩包体积超过安全限制".into());
     }
-    let zip = response.bytes().map_err(|e| e.to_string())?;
+    let total = response.content_length().unwrap_or(0);
+    let mut response = response;
+    let mut zip = Vec::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = response.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 { break; }
+        zip.extend_from_slice(&buf[..n]);
+        if zip.len() > 40_000_000 { return Err("源码压缩包过大".into()); }
+        notify(app, "preparing", &format!("下载源码：{} / {} KB", zip.len()/1024, total/1024), None);
+    }
     if zip.len() > 40_000_000 { return Err("源码压缩包过大".into()); }
 
     let staging = base.join("project.pending");
@@ -149,12 +160,26 @@ fn prepare_project(app: &AppHandle, http: &Client) -> Result<PathBuf, String> {
     unzip_project(&zip, &staging)?;
 
     notify(app, "preparing", "第一次启动或源码更新：正在执行 npm ci 安装依赖…", None);
-    let result = Command::new("npm.cmd")
-        .arg("ci").arg("--no-audit").arg("--no-fund")
+    let mut npm = Command::new("cmd.exe")
+        .args(["/D", "/C", "npm.cmd", "ci", "--no-audit", "--no-fund", "--loglevel", "verbose"])
         .current_dir(&staging)
         .creation_flags(0x08000000)
-        .status()
+        .stdout(Stdio::piped()).stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("npm ci 启动失败：{e}"))?;
+    let logs = Arc::new(Mutex::new(None));
+    if let Some(out) = npm.stdout.take() { capture_output(out, logs.clone(), app.clone()); }
+    if let Some(out) = npm.stderr.take() { capture_output(out, logs.clone(), app.clone()); }
+    let deadline = Instant::now() + Duration::from_secs(600);
+    let result = loop {
+        if let Some(status) = npm.try_wait().map_err(|e| e.to_string())? { break status; }
+        if Instant::now() >= deadline {
+            let _ = Command::new("taskkill").args(["/PID", &npm.id().to_string(), "/T", "/F"]).creation_flags(0x08000000).status();
+            let _ = npm.kill(); let _ = npm.wait();
+            return Err("npm ci 安装超时（10分钟）".into());
+        }
+        thread::sleep(Duration::from_millis(250));
+    };
     if !result.success() { return Err(format!("npm ci 失败，退出代码：{result}")); }
     if !staging.join("node_modules").join("expo").is_dir() {
         return Err("npm ci 完成后未找到 Expo CLI".into());
@@ -184,10 +209,11 @@ fn stop_child(state: &Launcher) {
     }
 }
 
-fn capture_output<R: Read + Send + 'static>(stream: R, output: Arc<Mutex<Option<String>>>) {
+fn capture_output<R: Read + Send + 'static>(stream: R, output: Arc<Mutex<Option<String>>>, app: AppHandle) {
     thread::spawn(move || {
         for line in BufReader::new(stream).lines().map_while(Result::ok) {
-            if let Some(pos) = line.find("exp+") {
+            let _ = app.emit("server-log", &line);
+            if let Some(pos) = line.find("findwork://").or_else(|| line.find("exp+")) {
                 if let Some(candidate) = line[pos..].split_whitespace().next() {
                     let clean = candidate.trim_end_matches(['\u{1b}', ')', ']', '.']);
                     if clean.contains("expo-development-client/") &&
@@ -207,7 +233,7 @@ fn discover_qr(http: &Client, logs: &Arc<Mutex<Option<String>>>) -> Option<Strin
         if let Ok(reply) = http.get(endpoint).send() {
             if let Ok(value) = reply.json::<Value>() {
                 if let Some(link) = value["url"].as_str() {
-                    if link.starts_with("exp+") && !link.contains("localhost") {
+                    if (link.starts_with("exp+") || link.starts_with("findwork://")) && !link.contains("localhost") {
                         return Some(link.to_owned());
                     }
                 }
@@ -221,7 +247,7 @@ fn discover_qr(http: &Client, logs: &Arc<Mutex<Option<String>>>) -> Option<Strin
         if let Ok(reply) = legacy_http.get(url).send() {
             if let Some(link) = reply.headers().get(LOCATION)
                 .and_then(|x| x.to_str().ok()) {
-                if link.starts_with("exp+") && !link.contains("localhost") {
+                if (link.starts_with("exp+") || link.starts_with("findwork://")) && !link.contains("localhost") {
                     return Some(link.to_string());
                 }
             }
@@ -237,7 +263,8 @@ fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool) {
             let mut holder = state.child.lock().map_err(|e| e.to_string())?;
             if let Some(child) = holder.as_mut() {
                 if child.try_wait().map_err(|e| e.to_string())?.is_none() {
-                    return Err("开发服务已经运行，点击“重启开发服务”可重新启动".into());
+                    notify(&app, "running", "开发服务已经运行，请点击重启开发服务", None);
+                    return Ok(());
                 }
             }
             holder.take();
@@ -245,6 +272,7 @@ fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool) {
         if std::net::TcpStream::connect(("127.0.0.1", PORT)).is_ok() {
             return Err("8081 端口被其他程序占用，请先关闭占用程序".into());
         }
+        notify(&app, "preparing", "正在检查 Node.js 和 npm…", None);
         check_node()?;
         let http = client()?;
         let project = prepare_project(&app, &http)?;
@@ -260,16 +288,18 @@ fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool) {
         let mut child = child.spawn().map_err(|e| format!("Expo 启动失败：{e}"))?;
         let logs = Arc::new(Mutex::new(None));
         if let Some(stdout) = child.stdout.take() {
-            capture_output(stdout, logs.clone());
+            capture_output(stdout, logs.clone(), app.clone());
         }
         if let Some(stderr) = child.stderr.take() {
-            capture_output(stderr, logs.clone());
+            capture_output(stderr, logs.clone(), app.clone());
         }
         {
             let mut holder = state.child.lock().map_err(|e| e.to_string())?;
             *holder = Some(child);
         }
-        for _ in 0..90 {
+        let qr_http = ClientBuilder::new().timeout(Duration::from_secs(2)).build().map_err(|e| e.to_string())?;
+        let deadline = Instant::now() + Duration::from_secs(90);
+        while Instant::now() < deadline {
             {
                 let mut holder = state.child.lock().map_err(|e| e.to_string())?;
                 if let Some(proc) = holder.as_mut() {
@@ -281,7 +311,7 @@ fn launch_worker(app: AppHandle, state: Arc<Launcher>, restart: bool) {
                     return Err("开发服务已停止".into());
                 }
             }
-            if let Some(url) = discover_qr(&http, &logs) {
+            if let Some(url) = discover_qr(&qr_http, &logs) {
                 notify(&app, "ready", "● Expo 开发服务正在运行，可以手机扫码", Some(url));
                 return Ok(());
             }
