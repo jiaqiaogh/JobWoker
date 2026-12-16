@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Link, useFocusEffect } from 'expo-router';
+import { Link, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import {
   ScrollView,
@@ -9,7 +9,7 @@ import {
   TouchableOpacity,
   View
 } from 'react-native';
-import { getPosts } from './postsStore';
+import { getPosts, matchesPost } from './postsStore';
 
 const categories=[
   '全部',
@@ -21,6 +21,7 @@ const categories=[
 ];
 
 export default function Square(){
+  const {keyword:incomingKeyword}=useLocalSearchParams<{keyword?:string}>();
   const [selectedCategory,setSelectedCategory]=useState('全部');
   const [searchText,setSearchText]=useState('');
   const [posts,setPosts]=useState(getPosts());
@@ -28,7 +29,8 @@ export default function Square(){
   useFocusEffect(
     useCallback(()=>{
       setPosts([...getPosts()]);
-    },[])
+      if(typeof incomingKeyword==='string'){setSearchText(incomingKeyword);setSelectedCategory('全部');}
+    },[incomingKeyword])
   );
 
   const filteredPosts=posts.filter(post=>{
@@ -38,14 +40,7 @@ export default function Square(){
 
     const keyword=searchText.trim().toLowerCase();
 
-    const matchSearch=
-      keyword==='' ||
-      post.title.toLowerCase().includes(keyword) ||
-      post.body.toLowerCase().includes(keyword) ||
-      post.location.toLowerCase().includes(keyword) ||
-      post.userName.toLowerCase().includes(keyword) ||
-      post.category.toLowerCase().includes(keyword) ||
-      post.rightText.toLowerCase().includes(keyword);
+    const matchSearch=matchesPost(post,keyword);
 
     return matchCategory&&matchSearch;
   });

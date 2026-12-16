@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import { searchLocation, type LocationMatch } from './LocationSearch';
+import { getPosts, matchesPost } from '../square/postsStore';
 import { stateRegions } from './data/stateRegions';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Link, useFocusEffect } from 'expo-router';
+import { Link, useFocusEffect, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Alert, Animated, Easing, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Region } from 'react-native-maps';
@@ -41,13 +41,28 @@ const categories=[
 
 const lifeCategories=['全部生活信息','二手交易','互助帮忙','免费赠送','废品回收','房屋租赁','拼车出行','便民服务','寻人寻物'];
 
+const matchesJob=(job:Job,keyword:string)=>{
+  const fields=job as Job & {company?:string;description?:string;fullAddress?:string;city?:string;state?:string;zip?:string;people?:string};
+  return [job.title,job.shortTitle,job.category,job.pay,job.shortPay,job.extra,job.keywords,job.area,
+    fields.company,fields.description,fields.fullAddress,fields.city,fields.state,fields.zip,fields.people]
+    .some(value=>value?.toLowerCase().includes(keyword));
+};
+
+const stateCodes='CA AL AK AZ AR CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY'.split(' ');
+const jobState=(job:Job)=>{
+  const code=(job as Job & {state?:string}).state?.trim().toUpperCase();
+  const index=code?stateCodes.indexOf(code):-1;
+  if(index>=0)return stateRegions[index].name;
+  const candidates=stateRegions.filter(({region:r})=>Math.abs(job.latitude-r.latitude)<=r.latitudeDelta/2&&Math.abs(job.longitude-r.longitude)<=r.longitudeDelta/2);
+  return candidates.length===1?candidates[0].name:undefined;
+};
+
 export default function WorkMap(){
 
   const mapRef=useRef<any>(null);
   const stateScroll=useRef<ScrollView>(null);
   const stateOffsets=useRef<Record<string,number>>({});
-  const searchRevision=useRef(0);
-  const [locationQuery,setLocationQuery]=useState('');
+  const router=useRouter();
 
 
   const [selectedJob,setSelectedJob]=
@@ -114,7 +129,7 @@ export default function WorkMap(){
 
 
   const keyword=
-    searchText===locationQuery ? '' : searchText.trim().toLowerCase();
+    searchText.trim().toLowerCase();
 
 
   // 用 useMemo 包住：只有 allJobs/分类/关键词真正变化时才重新计算一遍，
@@ -135,20 +150,7 @@ export default function WorkMap(){
         return true;
       }
 
-      const searchSource=[
-        (job as Job & {company?:string}).company||'',
-        job.title,
-        job.shortTitle,
-        job.category,
-        job.pay,
-        job.shortPay,
-        job.extra,
-        job.keywords||''
-      ]
-        .join(' ')
-        .toLowerCase();
-
-      return searchSource.includes(keyword);
+      return matchesJob(job,keyword);
 
     }),[allJobs,selectedCategory,keyword]);
 
@@ -214,34 +216,38 @@ export default function WorkMap(){
   };
 
 
-  const moveToRegion=(name:string,region:Region)=>{
-    setSelectedState(name);
+  const moveToRegion=(name:string|undefined,region:Region)=>{
+    if(name)setSelectedState(name);
     setCurrentRegion(region);
     resetCards();
     mapRef.current?.animateToRegion(region,350);
-    stateScroll.current?.scrollTo({x:Math.max(0,(stateOffsets.current[name]||0)-16),animated:true});
+    if(name)stateScroll.current?.scrollTo({x:Math.max(0,(stateOffsets.current[name]||0)-16),animated:true});
   };
 
-  const submitLocation=async()=>{
-    const query=searchText.trim();
-    if(!query)return;
-    const revision=++searchRevision.current;
-    try{
-      const matches=await searchLocation(query);
-      if(revision!==searchRevision.current)return;
-      const choose=(match:LocationMatch)=>{
-        if(revision!==searchRevision.current)return;
-        setLocationQuery(searchText);
-        moveToRegion(match.state,match.region);
-      };
-      if(matches.length===1)choose(matches[0]);
-      else if(matches.length>1)Alert.alert('选择地区','存在同名地区',[
-        ...matches.map(match=>({text:match.name+' · '+match.state,onPress:()=>choose(match)})),
-        {text:'取消',style:'cancel'}
+  const submitSearch=()=>{
+    if(!keyword)return;
+    const matches=allJobs.filter(job=>matchesJob(job,keyword));
+    const posts=getPosts().filter(post=>matchesPost(post,keyword));
+    if(matches.length){
+      setSelectedLife('');
+      setSelectedCategory('全部工作');
+      setJobsHidden(false);
+      const latitudes=matches.map(job=>job.latitude);
+      const longitudes=matches.map(job=>job.longitude);
+      const minLat=Math.min(...latitudes),maxLat=Math.max(...latitudes);
+      const minLon=Math.min(...longitudes),maxLon=Math.max(...longitudes);
+      const states=matches.map(jobState);
+      const state=states[0]&&states.every(name=>name===states[0])?states[0]:undefined;
+      moveToRegion(state,{latitude:(minLat+maxLat)/2,longitude:(minLon+maxLon)/2,
+        latitudeDelta:Math.max(0.02,(maxLat-minLat)*1.5),longitudeDelta:Math.max(0.02,(maxLon-minLon)*1.5)});
+    }
+    if(posts.length){
+      Alert.alert('匹配生活信息',`找到 ${posts.length} 条广场帖子，尚无地图坐标。`,[
+        {text:'查看帖子',onPress:()=>router.push({pathname:'/square',params:{keyword:searchText.trim()}})},
+        {text:'关闭',style:'cancel'}
       ]);
-      else Alert.alert('未找到精准地名','保留原地图位置及职位关键词搜索。');
-    }catch(error){
-      if(revision===searchRevision.current)Alert.alert('地名搜索失败',error instanceof Error?error.message:'请稍后重试');
+    }else if(!matches.length){
+      Alert.alert('没有找到相关信息','请尝试其他关键词。');
     }
   };
 
@@ -628,9 +634,9 @@ export default function WorkMap(){
             }
 
             onChangeText={
-              (value)=>{searchRevision.current++;setLocationQuery('');setSearchText(value);}
+              setSearchText
             }
-            onSubmitEditing={submitLocation}
+            onSubmitEditing={submitSearch}
 
             placeholder=
               "搜索职位、生活信息或关键词"
@@ -657,7 +663,6 @@ export default function WorkMap(){
           {items:stateRegions.map(item=>item.name),active:selectedState,onSelect:(name:string)=>{
             const target=stateRegions.find(item=>item.name===name);
             if(target){
-              searchRevision.current++;
               moveToRegion(name,target.region);
             }
           }},

@@ -59,3 +59,7 @@ export type SquarePost={
       ...posts
     ];
   }
+
+export function matchesPost(post:SquarePost,keyword:string){
+  return !keyword || [post.title,post.body,post.location,post.userName,post.category,post.rightText].some(value=>value.toLowerCase().includes(keyword));
+}
