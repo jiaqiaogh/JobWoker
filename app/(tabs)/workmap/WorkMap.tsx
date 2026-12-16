@@ -1,3 +1,5 @@
+import { Ionicons } from '@expo/vector-icons';
+import { stateRegions } from './data/stateRegions';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Link, useFocusEffect } from 'expo-router';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
@@ -17,16 +19,11 @@ import JobSmallCard from './JobSmallCard';
 
 const PUBLISHED_JOBS_KEY='findwork_published_jobs';
 
-const initialRegion:Region={
-  latitude:34.02,
-  longitude:-117.95,
-  latitudeDelta:0.75,
-  longitudeDelta:0.75
-};
+const initialRegion:Region=stateRegions[0].region;
 
 
 const categories=[
-  '全部',
+  '全部工作',
   '仓库物流',
   '餐饮',
   '司机运输',
@@ -40,6 +37,8 @@ const categories=[
   '其它工作'
 ];
 
+
+const lifeCategories=['全部生活信息','二手交易','互助帮忙','免费赠送','废品回收','房屋租赁','拼车出行','便民服务','寻人寻物'];
 
 export default function WorkMap(){
 
@@ -59,7 +58,9 @@ export default function WorkMap(){
     useState('');
 
   const [selectedCategory,setSelectedCategory]=
-    useState('全部');
+    useState('全部工作');
+  const [selectedState,setSelectedState]=useState(stateRegions[0].name);
+  const [selectedLife,setSelectedLife]=useState('');
 
   const [jobsHidden,setJobsHidden]=
     useState(false);
@@ -118,7 +119,7 @@ export default function WorkMap(){
     useMemo(()=>allJobs.filter(job=>{
 
       const categoryMatch=
-        selectedCategory==='全部' ||
+        selectedCategory==='全部工作' ||
         job.category===selectedCategory;
 
       if(!categoryMatch){
@@ -150,7 +151,7 @@ export default function WorkMap(){
   // 职位图钉现在交给 ClusterMap 自动聚合，不用再根据缩放级别手动切换
   // "显示蓝色热点圈"还是"显示单个图钉"这两套逻辑——聚合库会自己处理密集程度
   const showJobs=
-    !jobsHidden;
+    !jobsHidden && !selectedLife;
 
 
   const visibleJobs=
@@ -189,7 +190,7 @@ export default function WorkMap(){
 
 
   const currentAreaJobCount=
-    visibleJobs.length;
+    selectedLife ? 0 : visibleJobs.length;
 
 
 
@@ -595,7 +596,7 @@ export default function WorkMap(){
             }
 
             placeholder=
-              "搜索职位、店铺或关键词"
+              "搜索职位、生活信息或关键词"
 
             placeholderTextColor=
               "#888"
@@ -615,80 +616,37 @@ export default function WorkMap(){
         </View>
 
 
-        <ScrollView
-          horizontal
-
-          showsHorizontalScrollIndicator={
-            false
-          }
-
-          contentContainerStyle={
-            styles.categoryContent
-          }
-
-          keyboardShouldPersistTaps=
-            "handled"
-        >
-
-          {categories.map(
-            category=>{
-
-              const active=
-                selectedCategory===
-                category;
-
-
-              return(
-
-                <TouchableOpacity
-                  key={category}
-
-                  style={[
-
-                    styles.categoryButton,
-
-                    active&&
-                    styles.categoryButtonActive
-
-                  ]}
-
-                  activeOpacity={0.8}
-
-                  onPress={()=>{
-
-                    setSelectedCategory(
-                      current=>
-                        current===category
-                          ? '全部'
-                          : category
-                    );
-
-                  }}
-                >
-
-                  <Text
-                    style={[
-
-                      styles.categoryText,
-
-                      active&&
-                      styles.categoryTextActive
-
-                    ]}
-                  >
-
-                    {category}
-
-                  </Text>
-
-                </TouchableOpacity>
-
-              );
-
+        {[
+          {items:stateRegions.map(item=>item.name),active:selectedState,onSelect:(name:string)=>{
+            const target=stateRegions.find(item=>item.name===name);
+            if(target){
+              setSelectedState(name);
+              resetCards();
+              mapRef.current?.animateToRegion(target.region,350);
             }
-          )}
-
-        </ScrollView>
+          }},
+          {items:categories,active:selectedCategory,onSelect:(name:string)=>{
+            resetCards();
+            setSelectedLife('');
+            setSelectedCategory(name);
+          }},
+          {items:lifeCategories,active:selectedLife,onSelect:(name:string)=>{
+            resetCards();
+            setSelectedCategory('');
+            setSelectedLife(name);
+          }}
+        ].map((row,index)=>(
+          <ScrollView key={index} horizontal showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.categoryContent} keyboardShouldPersistTaps="handled">
+            {row.items.map(item=>(
+              <TouchableOpacity key={item} activeOpacity={0.8}
+                style={[styles.categoryButton,row.active===item&&styles.categoryButtonActive]}
+                onPress={()=>row.onSelect(item)}>
+                <Text numberOfLines={1} style={[styles.categoryText,row.active===item&&styles.categoryTextActive]}>{item}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        ))}
 
       </View>
 
@@ -715,11 +673,12 @@ export default function WorkMap(){
             }
           >
 
-            当前区域有 {currentAreaJobCount} 个工作
+            {selectedLife ? '当前区域暂无可定位的生活信息' : `当前区域有 ${currentAreaJobCount} 个工作`}
 
           </Text>
 
 
+          {!selectedLife && <>
           <View
             style={
               styles.mapInfoDivider
@@ -757,6 +716,7 @@ export default function WorkMap(){
             </Text>
 
           </TouchableOpacity>
+          </>}
 
         </View>
 
@@ -867,11 +827,7 @@ export default function WorkMap(){
           activeOpacity={0.7}
         >
 
-          <View
-            style={
-              styles.activeDot
-            }
-          />
+          <Ionicons name="map-outline" size={24} color="#6F8F7A" />
 
           <Text
             style={
@@ -892,7 +848,7 @@ export default function WorkMap(){
     style={styles.navItem}
     activeOpacity={0.7}
   >
-    <View style={styles.inactiveDot} />
+    <Ionicons name="chatbubbles-outline" size={24} color="#888888" />
 
     <Text style={styles.navText}>
       信息广场
@@ -933,11 +889,7 @@ export default function WorkMap(){
           activeOpacity={0.7}
         >
 
-          <View
-            style={
-              styles.inactiveDot
-            }
-          />
+          <Ionicons name="bookmark-outline" size={24} color="#888888" />
 
           <Text
             style={
@@ -957,11 +909,7 @@ export default function WorkMap(){
           activeOpacity={0.7}
         >
 
-          <View
-            style={
-              styles.inactiveDot
-            }
-          />
+          <Ionicons name="person-circle-outline" size={24} color="#888888" />
 
           <Text
             style={
@@ -1050,19 +998,20 @@ const styles=
 
     categoryContent:{
       paddingHorizontal:16,
-      paddingTop:10,
-      paddingBottom:8
+      paddingTop:6,
+      paddingBottom:2
     },
 
 
     categoryButton:{
-      height:34,
+      height:32,
+      flexShrink:0,
 
       paddingHorizontal:14,
 
       marginRight:8,
 
-      borderRadius:17,
+      borderRadius:16,
 
       backgroundColor:'#fff',
 
@@ -1107,7 +1056,7 @@ const styles=
     mapInfoArea:{
       position:'absolute',
 
-      top:160,
+      top:236,
       left:0,
       right:0,
 

@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Link, useFocusEffect } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import {
@@ -207,7 +208,7 @@ export default function Square(){
             style={styles.navItem}
             activeOpacity={0.7}
           >
-            <View style={styles.inactiveDot}/>
+            <Ionicons name="map-outline" size={24} color="#888888" />
 
             <Text style={styles.navText}>
               地图
@@ -220,7 +221,7 @@ export default function Square(){
           style={styles.navItem}
           activeOpacity={0.7}
         >
-          <View style={styles.activeDot}/>
+          <Ionicons name="chatbubbles-outline" size={24} color="#6F8F7A" />
 
           <Text style={styles.navTextActive}>
             信息广场
@@ -250,7 +251,7 @@ export default function Square(){
           style={styles.navItem}
           activeOpacity={0.7}
         >
-          <View style={styles.inactiveDot}/>
+          <Ionicons name="bookmark-outline" size={24} color="#888888" />
 
           <Text style={styles.navText}>
             收藏
@@ -262,7 +263,7 @@ export default function Square(){
           style={styles.navItem}
           activeOpacity={0.7}
         >
-          <View style={styles.inactiveDot}/>
+          <Ionicons name="person-circle-outline" size={24} color="#888888" />
 
           <Text style={styles.navText}>
             我的

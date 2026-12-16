@@ -7,6 +7,15 @@
 
 ---
 
+## v0.1.14 — 2026-12-16
+
+- WorkMap：50州、工作、生活三行横向扁圆按钮，默认加州和全部工作，工作生活互斥，州切换调用现有 animateToRegion。
+- 新增州级近似镜头数据；生活信息尚无坐标，切换时隐藏职位，不伪造图钉。
+- WorkMap、Square 的 DOCK 改用 Ionicons，保留发布和导航；同步版本元数据。
+- 静态核对50州及 JSON；编译、真机待验证。基准：bc5301a25e0f6fd0cdc3128ae4b86910133d3d8c。
+
+---
+
 ## v0.1.13 — 2026-12-12
 
 - WorkMap.tsx：三处 StyleSheet.absoluteFillObject 替换为 StyleSheet.absoluteFill，恢复地图和卡片绝对定位；不修改其他布局或业务逻辑。
