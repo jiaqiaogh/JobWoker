@@ -1,11 +1,11 @@
 [package]
-name = "jobwoker-launcher"
-version = "0.1.14"
+name = "yourwork-launcher"
+version = "0.1.15"
 edition = "2021"
 build = "build.rs"
 
 [[bin]]
-name = "JobWoker"
+name = "YourWork"
 path = "src/main.rs"
 
 [dependencies]

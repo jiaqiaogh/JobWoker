@@ -1,4 +1,4 @@
-# FindWork (JobWoker)
+# YourWork（有活儿）
 
 像 Zillow 一样的地图找工作软件。输入地址或职位类型,地图上显示附近的工作机会,图钉上直接标时薪。首发地区:加州、德州。
 
@@ -31,8 +31,8 @@ constants/theme.ts             全局颜色/样式
    ```
 3. 克隆项目并安装依赖:
    ```
-   git clone https://github.com/jiaqiaogh/JobWoker.git
-   cd JobWoker
+   git clone https://github.com/jiaqiaogh/YourWork.git
+   cd YourWork
    npm install
    npx expo install --fix
    ```

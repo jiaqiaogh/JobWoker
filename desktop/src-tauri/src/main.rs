@@ -20,9 +20,9 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager};
 
-const REPO: &str = "jiaqiaogh/JobWoker";
+const REPO: &str = "jiaqiaogh/YourWork";
 const PORT: u16 = 8081;
-const RELEASES: &str = "https://api.github.com/repos/jiaqiaogh/JobWoker/releases?per_page=30";
+const RELEASES: &str = "https://api.github.com/repos/jiaqiaogh/YourWork/releases?per_page=30";
 
 #[derive(Default)]
 struct Launcher {
@@ -50,7 +50,7 @@ fn notify(app: &AppHandle, state: &str, message: &str, url: Option<String>) {
 
 fn client() -> Result<Client, String> {
     ClientBuilder::new()
-        .user_agent("JobWoker-Launcher/0.1.2")
+        .user_agent("YourWork-Launcher/0.1.2")
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| e.to_string())
@@ -442,7 +442,7 @@ fn newest_release() -> Result<Option<Candidate>, String> {
         if release.draft || release.prerelease { continue; }
         let Ok(version) = Version::parse(release.tag_name.trim_start_matches('v')) else { continue; };
         if version <= current { continue; }
-        let filename = format!("JobWoker_{version}_x64.exe");
+        let filename = format!("YourWork_{version}_x64.exe");
         let expected = format!("https://github.com/{REPO}/releases/download/{}/{}", release.tag_name, filename);
         if let Some(asset) = release.assets.iter().find(|a| a.name == filename &&
             a.browser_download_url == expected && a.size <= 200_000_000) {
@@ -525,7 +525,7 @@ async fn install_update(app: AppHandle, version: String) -> Result<(), String> {
 #[tauri::command]
 fn open_repository() -> Result<(), String> {
     Command::new("cmd")
-        .args(["/C", "start", "", "https://github.com/jiaqiaogh/JobWoker"])
+        .args(["/C", "start", "", "https://github.com/jiaqiaogh/YourWork"])
         .creation_flags(0x08000000)
         .spawn().map_err(|e| e.to_string())?;
     Ok(())
@@ -536,7 +536,7 @@ use std::os::windows::process::CommandExt;
 
 fn main() {
     if let Err(e) = portable::prepare() {
-        eprintln!("JobWoker portable update error: {e}");
+        eprintln!("YourWork portable update error: {e}");
         std::process::exit(1);
     }
     tauri::Builder::default()
@@ -545,5 +545,5 @@ fn main() {
             get_version, start_server, restart_server, check_update, install_update, open_repository, fit_window
         ])
         .run(tauri::generate_context!())
-        .expect("JobWoker Windows launcher startup failed");
+        .expect("YourWork Windows launcher startup failed");
 }

@@ -59,7 +59,7 @@ pub fn ensure(app: &AppHandle) -> Result<Runtime, String> {
     }
     notify(app, "preparing", "正在查询官方 Node.js LTS x64…", None);
     let http = Client::builder().timeout(Duration::from_secs(300))
-        .user_agent("JobWoker-Launcher").build().map_err(|e| e.to_string())?;
+        .user_agent("YourWork-Launcher").build().map_err(|e| e.to_string())?;
     let index: Vec<Value> = http.get("https://nodejs.org/dist/index.json").send()
         .and_then(|r| r.error_for_status()).and_then(|r| r.json()).map_err(|e| e.to_string())?;
     let version = index.iter().filter(|v| v["lts"].is_string())

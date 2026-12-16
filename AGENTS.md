@@ -1,4 +1,4 @@
-# JobWoker 开发强制规范（唯一入口）
+# YourWork 开发强制规范（唯一入口）
 
 每次开始任何修改前，必须先读取本文件、CHANGELOG.md、package.json、app.json，以及本次涉及的现有模块和对应规范。Expo 相关修改必须读取当前 SDK 57 的版本文档：https://docs.expo.dev/versions/v57.0.0/ 。不得借用其他项目的分支、版本或模块规则。
 

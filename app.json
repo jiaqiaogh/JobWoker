@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "FindWork",
+    "name": "YourWork 有活儿",
     "slug": "FindWork",
-    "version": "0.1.14",
+    "version": "0.1.15",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "findwork",

@@ -1,4 +1,4 @@
-//! JOBWOKER portable EXE updater.
+//! YourWork portable EXE updater.
 //! Mirrors Rayburst portable::prepare from its Windows main.rs:
 //! stage → wait for parent → backup → replace → ShellExecuteW → cleanup.
 
@@ -30,7 +30,7 @@ fn wait_for_parent(pid: u32) -> io::Result<()> {
             let result = WaitForSingleObject(handle, 120_000);
             CloseHandle(handle);
             if result != WAIT_OBJECT_0 {
-                return Err(io::Error::other("Old JobWoker process did not exit"));
+                return Err(io::Error::other("Old YourWork process did not exit"));
             }
         } else {
             let error = io::Error::last_os_error();

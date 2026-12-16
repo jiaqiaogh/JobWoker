@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>JOBWOKER</title>
+  <title>YourWork</title>
   <style>
     :root{font-family:"Segoe UI","Microsoft YaHei",sans-serif;color:#f5f4ff;background:#10111b;font-synthesis:none}
     *{box-sizing:border-box}body{margin:0;padding:25px 29px;background:linear-gradient(130deg,#10111c,#171429);min-height:0}
@@ -28,7 +28,7 @@
   </style>
 </head>
 <body>
-  <header class="header"><div class="logo">JW</div><div><h1>JOBWOKER</h1><div class="subtitle">Windows 手机开发测试启动器 · <span id="version">v0.1.2</span></div></div></header>
+  <header class="header"><div class="logo">YW</div><div><h1>YourWork · 有活儿</h1><div class="subtitle">Windows 手机开发测试启动器 · <span id="version">v0.1.2</span></div></div></header>
   <div class="divider"></div>
   <main class="columns">
     <section class="panel">
@@ -42,7 +42,7 @@
       <h2>开发服务</h2>
       <div class="info"><span>Expo SDK</span><strong>57（Expo Go）</strong></div>
       <div class="info"><span>端口</span><strong>8081</strong></div>
-      <div class="info"><span>测试模式</span><select id="mode" style="max-width:170px;background:#2b293d;color:#fff;border:1px solid #4c4562;border-radius:5px"><option value="go">Expo Go</option><option value="dev">JOBWOKER 开发版</option></select></div>
+      <div class="info"><span>测试模式</span><select id="mode" style="max-width:170px;background:#2b293d;color:#fff;border:1px solid #4c4562;border-radius:5px"><option value="go">Expo Go</option><option value="dev">YourWork 开发版</option></select></div>
       <div id="server-status" class="status">● 尚未启动</div>
       <button class="primary" id="start">启动手机测试</button>
       <button class="secondary" id="restart">重启开发服务</button>
@@ -54,7 +54,7 @@
       <div class="url" id="url"></div>
     </section>
   </main>
-  <footer class="footer"><span id="message">使用 GitHub SourceCode 的最新手机端代码</span><a href="https://github.com/jiaqiaogh/JobWoker" id="github">GitHub 源码</a></footer>
+  <footer class="footer"><span id="message">使用 GitHub SourceCode 的最新手机端代码</span><a href="https://github.com/jiaqiaogh/YourWork" id="github">GitHub 源码</a></footer>
   <script>
   (() => {
     const invoke=window.__TAURI__.core.invoke;
@@ -78,7 +78,7 @@
       try {
         const r=await invoke('check_update');available=r;
         if(r){set('latest','v'+r.version);status('update-status','发现新版本 v'+r.version);
-          if(confirm('发现 JOBWOKER v'+r.version+'，现在下载并更新吗？')){
+          if(confirm('发现 YourWork v'+r.version+'，现在下载并更新吗？')){
             el('progress').style.display='block';el('bar').style.width='0%';
             await invoke('install_update',{version:r.version});
           }
@@ -88,7 +88,7 @@
     }
     let activeMode=null;
     async function start(restart=false){
-      if(serverBusy)return;const mode=el('mode').value;restart=restart||(activeMode!==null&&activeMode!==mode);activeMode=mode;serverBusy=true;el('mode').disabled=true;el('scan-hint').textContent=mode==='go'?'请使用 iPhone 相机扫码，打开 Expo Go；电脑和手机需连接同一个局域网':'请使用已安装的 JOBWOKER 开发版扫码；电脑和手机需连接同一个局域网';el('start').disabled=true;el('restart').disabled=true;
+      if(serverBusy)return;const mode=el('mode').value;restart=restart||(activeMode!==null&&activeMode!==mode);activeMode=mode;serverBusy=true;el('mode').disabled=true;el('scan-hint').textContent=mode==='go'?'请使用 iPhone 相机扫码，打开 Expo Go；电脑和手机需连接同一个局域网':'请使用已安装的 YourWork 开发版扫码；电脑和手机需连接同一个局域网';el('start').disabled=true;el('restart').disabled=true;
       el('qr').innerHTML='<div class="qr-placeholder">正在准备手机开发服务…</div>';set('url','');
       status('server-status','正在准备源码与 Expo 服务…');
       try{await invoke(restart?'restart_server':'start_server',{devClient:mode==='dev'});}
