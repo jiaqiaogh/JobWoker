@@ -1,9 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
+import { searchLocation, type LocationMatch } from './LocationSearch';
 import { stateRegions } from './data/stateRegions';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Link, useFocusEffect } from 'expo-router';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, Animated, Easing, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Region } from 'react-native-maps';
 // react-native-map-clustering 包了一层 MapView，职位图钉多了会自动按距离聚合成一个数字气泡，
 // 不用再自己手写聚合算法——这是之前卡顿/崩溃的根本原因
@@ -43,6 +44,10 @@ const lifeCategories=['全部生活信息','二手交易','互助帮忙','免费
 export default function WorkMap(){
 
   const mapRef=useRef<any>(null);
+  const stateScroll=useRef<ScrollView>(null);
+  const stateOffsets=useRef<Record<string,number>>({});
+  const searchRevision=useRef(0);
+  const [locationQuery,setLocationQuery]=useState('');
 
 
   const [selectedJob,setSelectedJob]=
@@ -109,7 +114,7 @@ export default function WorkMap(){
 
 
   const keyword=
-    searchText.trim().toLowerCase();
+    searchText===locationQuery ? '' : searchText.trim().toLowerCase();
 
 
   // 用 useMemo 包住：只有 allJobs/分类/关键词真正变化时才重新计算一遍，
@@ -208,6 +213,37 @@ export default function WorkMap(){
 
   };
 
+
+  const moveToRegion=(name:string,region:Region)=>{
+    setSelectedState(name);
+    setCurrentRegion(region);
+    resetCards();
+    mapRef.current?.animateToRegion(region,350);
+    stateScroll.current?.scrollTo({x:Math.max(0,(stateOffsets.current[name]||0)-16),animated:true});
+  };
+
+  const submitLocation=async()=>{
+    const query=searchText.trim();
+    if(!query)return;
+    const revision=++searchRevision.current;
+    try{
+      const matches=await searchLocation(query);
+      if(revision!==searchRevision.current)return;
+      const choose=(match:LocationMatch)=>{
+        if(revision!==searchRevision.current)return;
+        setLocationQuery(searchText);
+        moveToRegion(match.state,match.region);
+      };
+      if(matches.length===1)choose(matches[0]);
+      else if(matches.length>1)Alert.alert('选择地区','存在同名地区',[
+        ...matches.map(match=>({text:match.name+' · '+match.state,onPress:()=>choose(match)})),
+        {text:'取消',style:'cancel'}
+      ]);
+      else Alert.alert('未找到精准地名','保留原地图位置及职位关键词搜索。');
+    }catch(error){
+      if(revision===searchRevision.current)Alert.alert('地名搜索失败',error instanceof Error?error.message:'请稍后重试');
+    }
+  };
 
   const toggleJobsHidden=()=>{
 
@@ -592,8 +628,9 @@ export default function WorkMap(){
             }
 
             onChangeText={
-              setSearchText
+              (value)=>{searchRevision.current++;setLocationQuery('');setSearchText(value);}
             }
+            onSubmitEditing={submitLocation}
 
             placeholder=
               "搜索职位、生活信息或关键词"
@@ -620,9 +657,8 @@ export default function WorkMap(){
           {items:stateRegions.map(item=>item.name),active:selectedState,onSelect:(name:string)=>{
             const target=stateRegions.find(item=>item.name===name);
             if(target){
-              setSelectedState(name);
-              resetCards();
-              mapRef.current?.animateToRegion(target.region,350);
+              searchRevision.current++;
+              moveToRegion(name,target.region);
             }
           }},
           {items:categories,active:selectedCategory,onSelect:(name:string)=>{
@@ -636,10 +672,11 @@ export default function WorkMap(){
             setSelectedLife(name);
           }}
         ].map((row,index)=>(
-          <ScrollView key={index} horizontal showsHorizontalScrollIndicator={false}
+          <ScrollView key={index} ref={index===0?stateScroll:undefined} horizontal showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.categoryContent} keyboardShouldPersistTaps="handled">
             {row.items.map(item=>(
               <TouchableOpacity key={item} activeOpacity={0.8}
+                onLayout={index===0?event=>{stateOffsets.current[item]=event.nativeEvent.layout.x;}:undefined}
                 style={[styles.categoryButton,row.active===item&&styles.categoryButtonActive]}
                 onPress={()=>row.onSelect(item)}>
                 <Text numberOfLines={1} style={[styles.categoryText,row.active===item&&styles.categoryTextActive]}>{item}</Text>

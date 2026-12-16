@@ -2,7 +2,7 @@
   "expo": {
     "name": "YourWork 有活儿",
     "slug": "FindWork",
-    "version": "0.1.15",
+    "version": "0.1.16",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "findwork",
