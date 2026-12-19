@@ -946,6 +946,7 @@ export default function WorkMap(){
 
         {/* 我的 */}
 
+        <Link href="/account" asChild>
         <TouchableOpacity
           style={styles.navItem}
           activeOpacity={0.7}
@@ -962,6 +963,7 @@ export default function WorkMap(){
           </Text>
 
         </TouchableOpacity>
+        </Link>
 
 
       </View>

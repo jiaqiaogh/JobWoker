@@ -254,6 +254,7 @@ export default function Square(){
         </TouchableOpacity>
 
         {/* 我的 */}
+        <Link href="/account" asChild>
         <TouchableOpacity
           style={styles.navItem}
           activeOpacity={0.7}
@@ -264,6 +265,7 @@ export default function Square(){
             我的
           </Text>
         </TouchableOpacity>
+        </Link>
 
       </View>
 
